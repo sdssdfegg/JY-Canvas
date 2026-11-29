@@ -478,8 +478,8 @@ export function useDetailState({
       if (!Array.isArray(indexes) || indexes.length === 0) return list.length > 0 ? [list[0]] : [];
       return indexes.map((fileIndex) => list[fileIndex]).filter(Boolean);
     };
-    const productFiles = group.productFiles || [];
-    const referenceFiles = group.referenceFiles || [];
+    // 2026-11-29：手动组图片以 hook 上传列表为准（组级仅建组时快照，增删不同步）；AI 规划组仍用组级快照。
+    const productFiles = group.kind === "manual" ? detailProductFiles : (group.productFiles || []), referenceFiles = group.kind === "manual" ? detailReferenceFiles : (group.referenceFiles || []);
     const selectedProductFiles = pickFiles(productFiles, prompt.productFileIndexes);
     const selectedReferenceFiles = Array.isArray(prompt.referenceFileIndexes)
       ? prompt.referenceFileIndexes.map((fileIndex) => referenceFiles[fileIndex]).filter(Boolean)

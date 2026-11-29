@@ -140,6 +140,11 @@ const wiring = {
 };
 for (const [name, pass] of Object.entries(wiring)) check("W " + name, pass);
 
+// 2026-11-29：手动分屏图片来源——手动组以 hook 上传列表为准（组级仅建组快照），AI 规划组仍用组级。
+check("W 手动组图片来源hook",
+  stateSrc.includes('group.kind === "manual" ? detailProductFiles : (group.productFiles || [])')
+  && stateSrc.includes('group.kind === "manual" ? detailReferenceFiles : (group.referenceFiles || [])'));
+
 const passed = results.filter((r) => r.pass).length;
 const failed = results.length - passed;
 console.log(JSON.stringify({
