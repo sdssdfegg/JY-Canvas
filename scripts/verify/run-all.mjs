@@ -124,6 +124,8 @@ const ORDER = [
   // 阶段最终验收：分屏稳定 ID 单调不复用 + 已删除屏旧异步结果丢弃（模拟延迟，无真实模型）。
   "detail-screen-id-check",
   "detail-count-sync-check",
+  // 按屏图片策略：需求/场景主导屏不放产品图、参考图优先（2026-11-30）。
+  "detail-screen-image-policy-check",
   // auth-key-parity：前后端 KEY 清洗规则逐用例一致（登记表第 13 行"后续可抽共享测试用例"）。
   // runtime-config-baseline：守住 server/core/runtime-config.js 的默认值
   // （超时 / 并发 / 缓存策略都是历史实测调校出来的，改了不报错、只改出图行为，
@@ -351,6 +353,7 @@ const FAST_ORDER = [
   "main-render-tdz-check",
   "detail-screen-id-check",
   "detail-count-sync-check",
+  "detail-screen-image-policy-check",
   "runtime-config-baseline-check",
   "auth-key-parity-check",
   "state-singleton-check",

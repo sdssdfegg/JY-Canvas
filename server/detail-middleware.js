@@ -68,6 +68,14 @@ function fixMojibakeName(name) {
   return name;
 }
 
+// 2026-11-30：需求/场景主导屏（痛点反转、使用场景）——卖的是问题与使用需求，不是产品结构。
+// 这些屏不以产品图为主角：参考图优先（场景主题/光线），无参考图时按文字推演场景。
+// 定义放本文件（不进冻结词表 prompts/server/detail-skills.js，G-2 字节哈希门禁锁死该文件）。
+const SCENE_LED_MODULE_IDS = new Set(["painReverse", "useScenario"]);
+function isSceneLedModule(moduleSkill) {
+  return Boolean(moduleSkill && SCENE_LED_MODULE_IDS.has(moduleSkill.id));
+}
+
 function parseList(value) {
   return String(value || "")
     .split(/\r?\n|[，,；;]/)
@@ -835,23 +843,27 @@ function buildScreenTitles(count, platformSkill, industrySkill, reverseScreens) 
 }
 
 function referencePlanForScreen(index, count, productImages, referenceImages, moduleSkill) {
+  // 2026-11-30：需求/场景主导屏（痛点反转/使用场景）不以产品结构为主角。
+  // 参考图优先（场景主题/光线），无参考图时 imageSlotText 会走"按文字推演场景"兜底；不强行塞产品图。
+  const sceneLed = isSceneLedModule(moduleSkill);
   const productIndexes = [];
-  if (productImages.length > 0) productIndexes.push(0);
-  if (["materialDetail", "fitStructure"].includes(moduleSkill.id) && productImages.length > 1) productIndexes.push(1);
-  if (["useScenario", "hero"].includes(moduleSkill.id) && productImages.length > 2) productIndexes.push(2);
+  if (!sceneLed && productImages.length > 0) productIndexes.push(0);
+  if (!sceneLed && ["materialDetail", "fitStructure"].includes(moduleSkill.id) && productImages.length > 1) productIndexes.push(1);
+  if (!sceneLed && ["hero"].includes(moduleSkill.id) && productImages.length > 2) productIndexes.push(2);
 
   let referenceIndexes = [];
   if (referenceImages.length > 0) {
-    if (["hero", "conversionClose"].includes(moduleSkill.id)) {
-      referenceIndexes = [0];
-    } else if (["useScenario", "painReverse"].includes(moduleSkill.id)) {
+    if (sceneLed || ["useScenario", "painReverse"].includes(moduleSkill.id)) {
+      // scene-led 优先取前两张场景参考图（（a）参考图优先）
       referenceIndexes = referenceImages.slice(0, 2).map((_, refIndex) => refIndex);
+    } else if (["hero", "conversionClose"].includes(moduleSkill.id)) {
+      referenceIndexes = [0];
     } else if (["specInfo", "trustProof", "coreSellingPoint"].includes(moduleSkill.id)) {
       referenceIndexes = [referenceImages.length - 1];
     }
   }
 
-  if (index === count - 1 && referenceImages.length > 0) referenceIndexes = [0];
+  if (!sceneLed && index === count - 1 && referenceImages.length > 0) referenceIndexes = [0];
 
   return {
     productFileIndexes: uniqueList(productIndexes).slice(0, 3),
@@ -1442,8 +1454,19 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
       });
       if (leftover.length) {
         sellingSource = `补充信息：${leftover.map((fact) => `${fact.label}：${fact.content}`).join("；")}`;
+      } else if (countMode === "fixed") {
+        // 2026-11-30 A方案（仅 fixed：用户指定屏数）：无新增独立信息时不再跳过该屏，
+        // 改为按模块语义推演（Inferred）补足指定屏数。auto 模式仍按原逻辑只返回有效屏。
+        // 只取模块 purpose（通用策略描述，不含材质/参数/认证等硬事实），不编造商品事实；
+        // 硬事实仍由 sellingBoundary / 事实边界校验拦截，推演内容只承担"需求/场景/利益"的策略表达。
+        // 借鉴开源 1click-ecom-detailpage 的 Minimum Input Resolution Gate：策略可 Inferred，硬事实须有来源。
+        const inferredBasis = String(moduleSkill?.purpose || "").trim();
+        sellingSource = inferredBasis
+          ? `Inferred（基于品类与需求推演，非商品硬事实）第${index + 1}屏·${moduleSkill.name}：${inferredBasis}`
+          : "";
+        if (!sellingSource) isEmptyLocalScreen = true;
       } else {
-        // 无新增独立信息 → 标记空屏，不再编译完整提示词、不注入任何事实。
+        // auto 模式：内容不足保持原"空屏不生成"口径。
         isEmptyLocalScreen = true;
         sellingSource = "";
       }
@@ -1453,9 +1476,14 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
     const selling = sellingSource;
     // V2-PRO-002：卖点进提示词前做事实边界校验（消费正式配置的禁止泛化规则）。
     // 命中未确认扩展（奶渍/蛋白类/所有材质等）时不注入原卖点，改用保守表达并记入控制报告。
-    const sellingBoundary = v2Planning
-      ? checkSellingPointBoundary(selling, industrySkill.id, activeConfig(), confirmedFactsForBoundary)
-      : { allowed: true, reason: "legacy_path", hits: [] };
+    // Inferred 推演内容只取模块 purpose（通用策略描述，零商品硬事实），不参与"未确认扩展"泛化检测；
+    // 真正的硬事实声明仍走 checkSellingPointBoundary（数据红线不绕过）。
+    const isInferredSelling = selling.startsWith("Inferred（");
+    const sellingBoundary = isInferredSelling
+      ? { allowed: true, reason: "inferred_strategy", hits: [], exempted: [], detectSource: { packId: industrySkill.id, fromConfig: false, detectWordCount: 0 } }
+      : v2Planning
+        ? checkSellingPointBoundary(selling, industrySkill.id, activeConfig(), confirmedFactsForBoundary)
+        : { allowed: true, reason: "legacy_path", hits: [] };
     const sellingForPrompt = sellingBoundary.allowed
       ? selling
       // P0-3：不再用通用空话兜底——被拦截时改用本屏已确认事实的具体表达，无事实则不注入（P0-1 已挡无资料场景）。
@@ -1484,13 +1512,16 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
       ? (screenVisual ? screenVisual.text : "本屏视觉策划缺失：仅保持商品真实结构与清晰呈现，不套用固定模板，不引入未授权元素。")
       : (aiScreen?.composition || moduleSkill.composition);
     const rulePlan = referencePlanForScreen(index, count, productImages, referenceImages, moduleSkill);
+    // 2026-11-30：scene-led 屏以参考图/场景推演为主，不强制产品图（AI 规划给的产品图索引也不覆盖此语义）。
+    const sceneLed = isSceneLedModule(moduleSkill);
     const plan = aiScreen
       ? {
-          productFileIndexes: aiScreen.productFileIndexes.length > 0 ? aiScreen.productFileIndexes : rulePlan.productFileIndexes,
-          referenceFileIndexes: aiScreen.referenceFileIndexes
+          productFileIndexes: sceneLed ? [] : (aiScreen.productFileIndexes.length > 0 ? aiScreen.productFileIndexes : rulePlan.productFileIndexes),
+          referenceFileIndexes: aiScreen.referenceFileIndexes.length > 0 ? aiScreen.referenceFileIndexes : rulePlan.referenceFileIndexes
         }
       : rulePlan;
-    if (plan.productFileIndexes.length === 0 && productImages.length > 0) plan.productFileIndexes = [0];
+    // 仅产品主导屏保留"有产品图就至少放一张"的兜底；scene-led 屏不放，走 imageSlotText 的场景推演兜底。
+    if (!sceneLed && plan.productFileIndexes.length === 0 && productImages.length > 0) plan.productFileIndexes = [0];
     const imageSlots = buildImageSlots(productImages, referenceImages, plan);
 
     // V2-PRO-002：本屏 Skill 触发上下文（仅规划态生效；旧路径不触发、逐字节兼容）。

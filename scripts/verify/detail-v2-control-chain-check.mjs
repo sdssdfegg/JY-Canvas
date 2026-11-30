@@ -758,10 +758,11 @@ const zHomeSelling = zHome.prompts.map((p) => (p.text.split("\n").find((x) => x.
 push("Z9 家居多屏卖点不重复", new Set(zHomeSelling).size === zHomeSelling.length);
 const zApparel = deriveMod.buildDetailPromptGroup(Z_CASES.apparel, [], {});
 const zApparelSelling = zApparel.prompts.map((p) => (p.text.split("\n").find((x) => x.includes("【本屏卖点】")) || ""));
-push("Z10 服装资料不足屏标记为空不重复卖点", (() => {
-  const empties = zApparel.prompts.filter((p) => p.isEmptyScreen);
-  return empties.length >= 1 && empties.every((p) => p.shouldGenerate === false && p.text.includes("已标记为不生成"))
-    && zApparel.prompts.filter((p) => !p.isEmptyScreen).every((p) => p.shouldGenerate === true);
+push("Z10 服装资料不足屏推演补全且不重复卖点", (() => {
+  // 2026-11-30 A方案：fixed 资料不足屏用 Inferred 推演补全，不再标记空屏；卖点按屏号去重。
+  const sells = zApparel.prompts.map((p) => (p.text.split("\n").find((x) => x.includes("【本屏卖点】")) || ""));
+  return zApparel.prompts.length === Z_CASES.apparel.count && zApparel.prompts.every((p) => p.shouldGenerate === true)
+    && new Set(sells).size === sells.length;
 })());
 push("Z11 服装人物仍按屏授权", JSON.stringify(zApparel.prompts.map((p) => Boolean(p.skillActivation?.activeIds?.includes("model-pose")))) === JSON.stringify([true, true, false, false, false]));
 push("Z12 结构化事实仍保留来源等级", zFactsApparel.every((f) => f.source === "user_provided" && f.level === "visible"));
@@ -803,7 +804,7 @@ const sellingOf = (p) => (p.text.split("\n").find((x) => x.includes("【本屏�
 const visualOf = (p) => (p.text.split("\n").find((x) => x.includes("【画面任务】")) || "");
 push("AD1 空屏标记不生成", adG.prompts.slice(4).every((p) => p.isEmptyScreen === true && p.shouldGenerate === false));
 push("AD2 非空屏正常生成", adG.prompts.slice(0, 4).every((p) => p.isEmptyScreen === false && p.shouldGenerate === true));
-// auto 已改为只返回有效屏（无空屏）；空屏+冲突机制在 fixed 下验证（见 AE5/AF12）。
+// auto 只返回有效屏（无空屏）；fixed 自 2026-11-30 起内容不足用 Inferred 推演补全指定屏数（见 AE5/AF12）。
 push("AD3 auto只返回有效屏不保留空位", adG.prompts.length === 4 && !adG.planningConflict);
 push("AD4 空屏不注入全量商品事实", adG.prompts.slice(4).every((p) => !visualOf(p).includes("画面须呈现已确认事实")));
 push("AD5 非空屏画面任务只含本屏事实", !visualOf(adG.prompts[3]).includes("阴离子表面活性剂") && visualOf(adG.prompts[1]).includes("成分"));
@@ -828,11 +829,16 @@ const aeAuto = aeRun({ countMode: "auto" });
 const aeFixed = aeRun({ countMode: "fixed" });
 push("AE1 旧请求兼容fixed契约", aeOld.params.countMode === "fixed" && aeOld.prompts.length === 8);
 push("AE2 auto返回有效屏集合", aeAuto.params.countMode === "auto" && aeAuto.prompts.length === aeAuto.prompts.filter((p) => p.shouldGenerate !== false && !p.isEmptyScreen).length && aeAuto.prompts.length < 8);
-push("AE3 fixed保留count契约", aeFixed.prompts.length === 8 && aeFixed.prompts.some((p) => p.isEmptyScreen === true));
+// 2026-11-30 A方案：fixed 内容不足不再跳过空屏，改按模块 purpose 推演（Inferred）补足指定屏数。
+push("AE3 fixed保留count契约", aeFixed.prompts.length === 8 && !aeFixed.prompts.some((p) => p.isEmptyScreen === true));
 push("AE4 auto无冲突提示", !aeAuto.planningConflict);
-push("AE5 fixed内容不足有冲突", aeFixed.planningConflict?.type === "insufficient_content_for_requested_screens" && aeFixed.planningConflict.countMode === "fixed" && aeFixed.planningConflict.skippedScreens.length >= 1);
-push("AE6 冲突含数量与级因", aeFixed.planningConflict?.requestedScreens === 8 && aeFixed.planningConflict?.effectiveScreens === aeFixed.params.effectiveScreenCount && aeFixed.planningConflict?.hasInsufficientContent === true && aeFixed.planningConflict?.effectiveScreens < 8);
-push("AE7 effectiveScreenCount准确", aeAuto.params.effectiveScreenCount === aeAuto.prompts.length && aeFixed.params.effectiveScreenCount === aeFixed.prompts.filter((p) => !p.isEmptyScreen).length && aeFixed.planningConflict.effectiveScreens === aeFixed.params.effectiveScreenCount);
+push("AE5 fixed推演补全无冲突", !aeFixed.planningConflict && aeFixed.prompts.length === 8);
+push("AE6 推演屏标Inferred且卖点无硬事实", aeFixed.prompts.filter((p) => (p.text || "").includes("Inferred（")).length >= 1
+  && aeFixed.prompts.every((p) => {
+    const sellingLine = (p.text || "").split("\n").find((x) => x.includes("【本屏卖点】")) || "";
+    return !sellingLine.includes("Inferred（") || !sellingLine.includes("阴离子表面活性剂");
+  }));
+push("AE7 effectiveScreenCount准确", aeAuto.params.effectiveScreenCount === aeAuto.prompts.length && aeFixed.params.effectiveScreenCount === aeFixed.prompts.filter((p) => !p.isEmptyScreen).length);
 const aeApparel = aeRun({ countMode: "auto", productName: "T恤", productFeature: "材质：100%棉。颜色：黑色。规格：S/M/L。" });
 const aeHome = aeRun({ countMode: "auto", productName: "保温杯", productFeature: "材质：304不锈钢。容量：500ml。适用场景：办公。" });
 push("AE8 auto不同商品不同屏数", aeAuto.prompts.length !== aeApparel.prompts.length || aeApparel.prompts.length !== aeHome.prompts.length);
@@ -879,7 +885,7 @@ push("AF9 洗涤/性能合理细分不重复", (() => {
 push("AF10 规划请求传达fixed深度目标", probe(read("server/detail-ai.js"), "形成 ${count} 个具有独立消费者认知任务的屏幕"));
 push("AF11 规划请求传countMode", probe(read("server/detail-ai.js"), 'countMode: input.countMode === "auto" ? "auto" : "fixed"'));
 // 空屏+冲突机制保留在 fixed 模式（AE_PF 资料有限，8屏无法深度细分填满）。
-push("AF12 空屏与冲突机制仍在fixed保留", aeFixed.prompts.some((p) => p.isEmptyScreen === true) && Boolean(aeFixed.planningConflict));
+push("AF12 fixed内容不足推演补全不跳屏", !aeFixed.prompts.some((p) => p.isEmptyScreen === true) && !aeFixed.planningConflict && aeFixed.prompts.length === 8);
 
 // ---------- AG 组 · V2-UNIVERSAL-CATEGORY 全品类消费者洞察与动态行业策划 ----------
 const contentCfg = JSON.parse(read("server/detail-v2-control/config/professional-content-v1.json"));
