@@ -808,7 +808,9 @@ push("AD2 非空屏正常生成", adG.prompts.slice(0, 4).every((p) => p.isEmpty
 push("AD3 auto只返回有效屏不保留空位", adG.prompts.length === 4 && !adG.planningConflict);
 push("AD4 空屏不注入全量商品事实", adG.prompts.slice(4).every((p) => !visualOf(p).includes("画面须呈现已确认事实")));
 push("AD5 非空屏画面任务只含本屏事实", !visualOf(adG.prompts[3]).includes("阴离子表面活性剂") && visualOf(adG.prompts[1]).includes("成分"));
-push("AD6 模块分类按真实任务", adG.prompts[0].moduleKey === "hero" && adG.prompts[2].moduleKey === "useScenario" && adG.prompts[3].moduleKey === "useScenario");
+// 2026-11-30：模块多样化收口——第4屏不再与第3屏同为 useScenario（旧断言要求重复，已废弃）。
+push("AD6 模块分类按真实任务且不重复", adG.prompts[0].moduleKey === "hero" && adG.prompts[2].moduleKey === "useScenario"
+  && adG.prompts[3].moduleKey !== adG.prompts[2].moduleKey && new Set(adG.prompts.map((p) => p.moduleKey)).size === adG.prompts.length);
 push("AD7 首屏不以成分清单为核心价值", sellingOf(adG.prompts[0]).includes("羽绒服干洗剂") && !sellingOf(adG.prompts[0]).includes("阴离子"));
 push("AD8 无8屏硬上限(max=12)", probe(read("prompts/server/detail-skills.js"), "max: 12") && !probe(read("prompts/server/detail-skills.js"), "max: 8"));
 push("AD9 使用方法整段保留不拆", sellingOf(adG.prompts[3]).includes("按压海绵头中心") && sellingOf(adG.prompts[3]).includes("自然干燥"));

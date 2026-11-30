@@ -144,6 +144,10 @@ for (const [name, pass] of Object.entries(wiring)) check("W " + name, pass);
 check("W 手动组图片来源hook",
   stateSrc.includes('group.kind === "manual" ? detailProductFiles : (group.productFiles || [])')
   && stateSrc.includes('group.kind === "manual" ? detailReferenceFiles : (group.referenceFiles || [])'));
+// 2026-11-30：显式空数组不再回退首张产品图（scene-led 屏不放产品的必要条件）。
+check("W 空索引不回退产品图",
+  stateSrc.includes("return indexes.length === 0 ? [] : indexes.map")
+  && !stateSrc.includes("if (!Array.isArray(indexes) || indexes.length === 0) return list.length > 0 ? [list[0]] : [];"));
 
 const passed = results.filter((r) => r.pass).length;
 const failed = results.length - passed;

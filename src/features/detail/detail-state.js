@@ -474,9 +474,9 @@ export function useDetailState({
       addEvent("一键详情", `第${prompt?.screen ?? "?"}屏提示词为空，已阻止生成`);
       return;
     }
-    const pickFiles = (list, indexes) => {
-      if (!Array.isArray(indexes) || indexes.length === 0) return list.length > 0 ? [list[0]] : [];
-      return indexes.map((fileIndex) => list[fileIndex]).filter(Boolean);
+    const pickFiles = (list, indexes) => { // 2026-11-30：显式空数组=本屏不需产品图，严格按空；仅字段缺失(老存档)回退首张
+      if (!Array.isArray(indexes)) return list.length > 0 ? [list[0]] : [];
+      return indexes.length === 0 ? [] : indexes.map((fileIndex) => list[fileIndex]).filter(Boolean);
     };
     // 2026-11-29：手动组图片以 hook 上传列表为准（组级仅建组时快照，增删不同步）；AI 规划组仍用组级快照。
     const productFiles = group.kind === "manual" ? detailProductFiles : (group.productFiles || []), referenceFiles = group.kind === "manual" ? detailReferenceFiles : (group.referenceFiles || []);

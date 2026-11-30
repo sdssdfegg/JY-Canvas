@@ -1405,6 +1405,12 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
   const localScreenTasks = requirementApplied.tasks;
   // P1-4：五态记录按屏收集到 group 顶层（不挂进 prompts[]，避免污染逐字节等价门禁；不进生图 text）。
   const skillLifecycleByScreen = {};
+  // 2026-11-30：模块多样化收口——AI 规划常把中段屏 moduleId 全填 coreSellingPoint，
+  // 导致画面/卖点雷同（用户实测 8 屏里 02-07 全"核心卖点"）。此处按主流六幕节奏确定性轮转，
+  // 只在模块重复时替换（AI 已给的不同模块保留），且只用冻结词表现有 id（G-2 不碰词表）。
+  const usedModuleIds = new Set();
+  const usedSellingPoints = new Set();
+  const DIVERSIFY_MODULE_ORDER = ["painReverse", "useScenario", "materialDetail", "specInfo", "trustProof", "coreSellingPoint", "fitStructure"];
   const prompts = screenTitles.map((title, index) => {
     const aiScreen = aiScreens[index] || null;
     const localTask = localScreenTasks[index] || null;
@@ -1419,7 +1425,7 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
       : null;
     // V2-ADAPTIVE：本地兜底时按本屏真实任务选模块，消除"第2-7屏全叫核心卖点"的分类错位。
     const localModule = localTask ? SCREEN_MODULES[moduleForLocalTask(localTask.taskCategory, index, count)] : null;
-    const moduleSkill = (v2Planning && index === 0)
+    let moduleSkill = (v2Planning && index === 0)
       ? SCREEN_MODULES.hero
       : SCREEN_MODULES[aiScreen?.moduleId]
         || Object.values(SCREEN_MODULES).find((module) => module.name === aiScreen?.moduleId)
@@ -1427,6 +1433,13 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
         || (activeSection && SCREEN_MODULES[activeSection.moduleId])
         || localModule
         || getScreenModule(aiScreen?.title || title, index, count);
+    // 模块多样化：中段屏若与已用模块重复，按六幕节奏取下一个未用模块；首/末屏固定不参与。
+    const isEdgeScreen = index === 0 || index === count - 1;
+    if (!isEdgeScreen && usedModuleIds.has(moduleSkill.id)) {
+      const next = DIVERSIFY_MODULE_ORDER.find((id) => !usedModuleIds.has(id) && SCREEN_MODULES[id]);
+      if (next) moduleSkill = SCREEN_MODULES[next];
+    }
+    usedModuleIds.add(moduleSkill.id);
     const mainFirstScreen = platformSkill.pageType === "主图" && index === 0;
     const screenPack = styleDecision ? (mainFirstScreen ? STYLE_PACKS.S1 : styleDecision.pack) : null;
     const variant = screenPack ? variantFor(moduleSkill.id, index, screenPack, input.detailGroupIndex, aiScreen?.compositionVariantId) : null;
@@ -1435,7 +1448,18 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
     let screenFacts = confirmedFactsForBoundary; // 默认全量（AI规划路径/有aiScreen时不改）
     let sellingSource = "";
     if (aiScreen?.sellingPoint || aiScreen?.summary) {
-      sellingSource = aiScreen.sellingPoint || aiScreen.summary;
+      const aiSelling = String(aiScreen.sellingPoint || aiScreen.summary).trim();
+      // 2026-11-30：AI 常给所有屏填同一句 sellingPoint；重复时改用本屏（已多样化）模块的 purpose 推演，
+      // 保证"一屏一卖点"。只替换重复项，不覆盖用户/AI 提供的不同卖点。
+      if (aiSelling && usedSellingPoints.has(aiSelling) && !isEdgeScreen) {
+        const basis = String(moduleSkill?.purpose || "").trim();
+        sellingSource = basis
+          ? `Inferred（基于品类与需求推演，非商品硬事实）第${index + 1}屏·${moduleSkill.name}：${basis}`
+          : aiSelling;
+      } else {
+        sellingSource = aiSelling;
+      }
+      if (sellingSource) usedSellingPoints.add(sellingSource);
     } else if (localTask) {
       sellingSource = localTask.sellingPoint;
       // 屏级事实：只取本屏 sellingPoint 命中的事实，避免全量事实重复注入画面任务。
@@ -1471,7 +1495,17 @@ function buildDetailPromptGroup(input = {}, files = [], options = {}) {
         sellingSource = "";
       }
     } else {
-      sellingSource = sellingList[index % sellingList.length] || moduleSkill.name;
+      const listed = String(sellingList[index % sellingList.length] || "").trim();
+      // 资料只有 1 条事实时 index % 1 恒为 0 → 每屏同句；重复项改用本屏模块的 purpose 推演。
+      if (listed && usedSellingPoints.has(listed) && !isEdgeScreen) {
+        const basis = String(moduleSkill?.purpose || "").trim();
+        sellingSource = basis
+          ? `Inferred（基于品类与需求推演，非商品硬事实）第${index + 1}屏·${moduleSkill.name}：${basis}`
+          : listed;
+      } else {
+        sellingSource = listed || moduleSkill.name;
+      }
+      if (sellingSource) usedSellingPoints.add(sellingSource);
     }
     const selling = sellingSource;
     // V2-PRO-002：卖点进提示词前做事实边界校验（消费正式配置的禁止泛化规则）。

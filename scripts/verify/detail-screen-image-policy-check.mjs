@@ -46,6 +46,15 @@ check("推演内容仅取模块 purpose", /inferredBasis = String\(moduleSkill\?
 check("推演绕过泛化检测但保留硬事实校验", mw.includes('selling.startsWith("Inferred（")') && mw.includes("reason: \"inferred_strategy\""));
 check("推演仅fixed生效(auto仍跳空屏)", /else if \(countMode === "fixed"\)[\s\S]{0,600}inferredBasis[\s\S]{0,300}else \{[\s\S]{0,120}isEmptyLocalScreen = true/.test(mw));
 
+// ⑤ 2026-11-30 模块多样化 + 卖点去重（用户实测 8 屏里 02-07 全"核心卖点"、卖点同句）。
+check("中段屏模块轮转收口", mw.includes("const usedModuleIds = new Set()") && mw.includes("DIVERSIFY_MODULE_ORDER")
+  && /usedModuleIds\.has\(moduleSkill\.id\)[\s\S]{0,180}SCREEN_MODULES\[next\]/.test(mw));
+check("卖点重复时按模块推演", (mw.match(/usedSellingPoints\.has\(/g) || []).length >= 2 && mw.includes("const usedSellingPoints = new Set()"));
+const detailAi = read("server/detail-ai.js");
+check("AI指令含moduleId不重复", detailAi.includes("同组 moduleId 不重复（除确需复现的角色）"));
+const detailState = read("src/features/detail/detail-state.js");
+check("前端显式空数组不放产品图", detailState.includes("return indexes.length === 0 ? [] : indexes.map"));
+
 const failed = results.filter((r) => !r.pass);
 for (const r of results) console.log(`${r.pass ? "✓" : "✗"} ${r.name}${r.detail ? "  —— " + r.detail : ""}`);
 console.log(`\n[detail-screen-image-policy] ${results.length - failed.length}/${results.length} 通过`);
