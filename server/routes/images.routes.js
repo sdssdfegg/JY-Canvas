@@ -418,6 +418,11 @@ export function registerImagesRoutes(app) {
             });
           } catch (error) {
             const errorMessage = error?.name === "AbortError" ? "图片接口等待超时" : error instanceof Error ? error.message : String(error);
+            // 2026-11-30：fetch failed 的底层原因在 error.cause（ECONNRESET/UND_ERR_CONNECT_TIMEOUT/socket hang up 等），
+            // 此前只记 "fetch failed" 无法区分"中转扣费后回包断连"与本地超时。补进 errorMessage 供日志定位。
+            const cause = error?.cause;
+            const causeDetail = cause ? `[cause:${cause.code || cause.name || "unknown"}${cause.message ? ` ${String(cause.message).slice(0, 120)}` : ""}]` : "";
+            const loggedMessage = `${errorMessage}${causeDetail}`;
             const failureStatus = error?.name === "AbortError" ? 504 : 502;
             attempts.push({
               url,
@@ -461,7 +466,8 @@ export function registerImagesRoutes(app) {
                 parseMs: 0
               },
               failureReason: error?.name === "AbortError" ? "channel_timeout" : "channel_error",
-              upstreamError: compactLogMessage(errorMessage, 900)
+              upstreamError: compactLogMessage(loggedMessage, 900),
+              errorCause: cause ? { code: cause.code || "", name: cause.name || "", message: compactLogMessage(String(cause.message || ""), 300) } : null
             });
             if (clientGone) break baseLoop; // V52：客户端已断开，不再重试后续候选渠道/变体
             if (variantIndex < requestVariants.length - 1 && shouldTryNextImageVariant(failureStatus, errorMessage)) continue;
