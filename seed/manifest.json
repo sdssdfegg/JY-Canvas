@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "seedId": "88320239",
-  "syncedAt": "2026-11-08T11:20:03.209Z",
+  "seedId": "3d35856a",
+  "syncedAt": "2026-11-27T12:30:14.831Z",
   "entries": [
     {
       "id": "main-prompt-presets",
@@ -225,7 +225,7 @@
           "name": "换装",
           "deleteLocked": false,
           "settings": {
-            "model": "tt-image-2.5",
+            "model": "doubao-seedream-5-5",
             "dispatchMode": "manual",
             "aspectRatio": "2:3",
             "imageSize": "2K",
@@ -237,11 +237,9 @@
             "recolorUpperLayer": "single",
             "outfitIntent": {
               "parts": [
-                "upper",
-                "lower",
-                "shoes"
+                "upper"
               ],
-              "upperLayer": "inner-outer",
+              "upperLayer": "inner",
               "wearing": {
                 "mode": "follow",
                 "values": {
@@ -286,12 +284,12 @@
             },
             "pairingMode": "fixed",
             "randomBackgroundFocus": "default",
-            "prompt": "让图1模特穿着图2的内搭、外套、下装和鞋子。\n\n穿法跟随图2的扣合、衣摆、袖子和领口状态，但人物姿势、站坐走、重心、手臂腿脚和镜头角度一律以图1为准，绝不复制图2模特的姿势或镜头角度。\n\n图1是唯一人物身份、人体结构和姿势基准，不改变图1人物的身份、骨骼和姿势。",
+            "prompt": "让图1模特穿着图2的内搭。图1的下装保持不变。\n\n穿法跟随图2的扣合、衣摆、袖子和领口状态，但人物姿势、站坐走、重心、手臂腿脚和镜头角度一律以图1为准，绝不复制图2模特的姿势或镜头角度。\n\n图1是唯一人物身份、人体结构和姿势基准，不改变图1人物的身份、骨骼和姿势。",
             "productNote": "",
             "n": 1,
-            "quality": "max",
+            "quality": "",
             "background": "",
-            "version": "sunburst"
+            "version": ""
           },
           "uploadLabels": {
             "model": {
@@ -399,7 +397,7 @@
           "name": "精修",
           "deleteLocked": true,
           "settings": {
-            "model": "tt-image-2.5",
+            "model": "nano-banana-pro",
             "dispatchMode": "manual",
             "aspectRatio": "4:3",
             "imageSize": "2K",
@@ -451,17 +449,17 @@
             "retouchIntent": {
               "version": 1,
               "symmetry": "on",
-              "hemTreatment": "follow_original",
-              "fit": "straight",
+              "hemTreatment": "straight",
+              "fit": "follow_original",
               "frontback": "on",
               "customPrompt": ""
             },
             "pairingMode": "fixed",
             "randomBackgroundFocus": "default",
-            "prompt": "【正反视图】\n把图1和图2服装正反平铺俯视图电商白底精修，无缝纯白背景，清除所有拍摄道具和杂物，左右分开并列摆放，保持清晰间距，禁止重叠、穿插、互相压盖或合并成一件。\n\n【服装精修目标】\n生成干净的服装白底精修图。去除明显褶皱，在不改变原服装结构的前提下，修正明显歪扭的门襟、缝线、袋口和边缘，使可拉直的细节横平竖直（只修正明显的拍摄摆放或线条歪扭，不把原本有意的褶裥、弧线、波浪边和不对称设计强行拉直）；保持服装原有款式、颜色、面料、纹理、缝线、扣子、口袋和其他细节不变，不创新、不凭空增加细节、不改变服装设计、不偏色。\n\n【清理与轮廓】\n去掉衣架、夹子、大头针和固定服装的其他物品，只保留干净的服装主体；修正服装外轮廓，使轮廓平滑、连续、自然。\n\n【结构要求】\n把服装左右结构调成对称版型，不改变人物身体、脸、姿势和服装款式，也不新增设计。\n把服装版型修成直筒轮廓，不改变款式、长度和细节设计。",
+            "prompt": "【正反视图】\n把图1和图2服装正反平铺俯视图电商白底精修，无缝纯白背景，清除所有拍摄道具和杂物，左右分开并列摆放，保持清晰间距，禁止重叠、穿插、互相压盖或合并成一件。\n\n【服装精修目标】\n生成干净的服装白底精修图。去除明显褶皱，在不改变原服装结构的前提下，修正明显歪扭的门襟、缝线、袋口和边缘，使可拉直的细节横平竖直（只修正明显的拍摄摆放或线条歪扭，不把原本有意的褶裥、弧线、波浪边和不对称设计强行拉直）；保持服装原有款式、颜色、面料、纹理、缝线、扣子、口袋和其他细节不变，不创新、不凭空增加细节、不改变服装设计、不偏色。\n\n【清理与轮廓】\n去掉衣架、夹子、大头针和固定服装的其他物品，只保留干净的服装主体；修正服装外轮廓，使轮廓平滑、连续、自然。\n\n【结构要求】\n把服装左右结构调成对称版型，不改变人物身体、脸、姿势和服装款式，也不新增设计。\n把明显歪扭或摆放造成的衣摆、裙摆波浪拉平直，但不要抹掉原有的开衩、褶裥和设计线。",
             "productNote": "",
             "n": 1,
-            "quality": "max",
+            "quality": "auto",
             "background": "",
             "version": ""
           },
@@ -482,10 +480,10 @@
         },
         {
           "id": "outfit_page_1793694253735_3jed2c",
-          "name": "批量姿态",
+          "name": "姿态",
           "deleteLocked": true,
           "settings": {
-            "model": "tt-image-2.6",
+            "model": "nano-banana-pro",
             "dispatchMode": "manual",
             "aspectRatio": "2:3",
             "imageSize": "2K",
@@ -544,12 +542,12 @@
             },
             "pairingMode": "fixed",
             "randomBackgroundFocus": "default",
-            "prompt": "图2人物图1的姿势，保持图2人物服装一致性",
+            "prompt": "以图1作为最终画面的视觉内容和人物身份基础，以图2作为人物全身姿态参考，包括头部、颈部、肩部、躯干、手臂、手部、腿部和脚部的完整姿势参考。图1决定人物是谁，图2决定人物怎么摆姿势。",
             "productNote": "",
             "n": 1,
-            "quality": "max",
+            "quality": "auto",
             "background": "",
-            "version": "sunburst"
+            "version": ""
           },
           "uploadLabels": {
             "model": {
@@ -557,7 +555,7 @@
               "hint": "批量上传姿态参考；每张只提取脸部朝向、肩膀、手臂、手腕手掌、下半身、重心和构图动势，不参考衣服和背景。"
             },
             "clothing": {
-              "title": "固定母版成片",
+              "title": "原图母版",
               "hint": "上传已满意的模特服装场景成片；固定人物身份、脸、发型、服装、穿法、场景和光影，默认最多2张。"
             },
             "reference": {
@@ -568,7 +566,7 @@
         },
         {
           "id": "outfit_page_1793694253736_2egddr",
-          "name": "批量换脸",
+          "name": "换脸",
           "deleteLocked": true,
           "settings": {
             "model": "tt-image-2",
@@ -649,92 +647,6 @@
             "reference": {
               "title": "妆容/表情补充图",
               "hint": "可选；补充妆容、表情、年龄感、皮肤质感、客户要求或禁忌，不上传时不强行添加。"
-            }
-          }
-        },
-        {
-          "id": "outfit_page_1793694253735_f41epm",
-          "name": "固定背景",
-          "deleteLocked": true,
-          "settings": {
-            "model": "tt-image-2",
-            "dispatchMode": "manual",
-            "aspectRatio": "3:4",
-            "imageSize": "2K",
-            "concurrency": 5,
-            "generationCount": "auto",
-            "smartIntervention": false,
-            "qualityCheck": false,
-            "recolorPart": "upper",
-            "recolorUpperLayer": "single",
-            "outfitIntent": {
-              "parts": [
-                "upper"
-              ],
-              "upperLayer": "single",
-              "wearing": {
-                "mode": "follow",
-                "values": {
-                  "closure": "",
-                  "outerState": "",
-                  "hem": "",
-                  "sleeve": "",
-                  "collar": "",
-                  "fit": "",
-                  "waistband": "",
-                  "lowerHem": ""
-                }
-              },
-              "facts": {
-                "category": "",
-                "color": "",
-                "material": "",
-                "silhouette": "",
-                "length": "",
-                "collarSleeve": "",
-                "sleeveState": "",
-                "closure": "",
-                "hem": "",
-                "lowerType": "",
-                "shoeType": "",
-                "structure": ""
-              },
-              "factsSource": {
-                "mode": "none",
-                "sourceId": "",
-                "analyzedAt": 0
-              }
-            },
-            "maskMode": "none",
-            "retouchIntent": {
-              "version": 1,
-              "symmetry": "off",
-              "hemTreatment": "follow_original",
-              "fit": "follow_original",
-              "frontback": "off",
-              "customPrompt": ""
-            },
-            "pairingMode": "fixed",
-            "randomBackgroundFocus": "default",
-            "prompt": "批量固定背景任务：图1上传区是要保留的人物图，图2上传区是固定目标背景/场景图，图3上传区是可选补充信息。\n图1人物结构必须原样保留：位置、姿势、身体比例、头部大小、脸部朝向、发型、服装款式、服装细节、手脚姿态、人物占比和当前裁切都不变。\n图1是半身就保持半身，图1是全身就保持全身；禁止补全半身下半身、扩出腿脚、拉长身体、重排站位、扩展画布或为了适配背景重新构图。\n固定背景是最终光影标准：背景结构、地面、空间透视、主光方向、色温、对比度、阴影强度和商业氛围来自图2；允许对图1人物做自然的整体重光照、色温统一和边缘环境光融合，让人物像真实站在图2场景里。\n重光照只服务融合，不改变人物身份、脸、发型、服装颜色款式、服装细节、身体轮廓和手脚位置；必须补足脚底/身体接触阴影、边缘反光、远近虚实和白平衡一致性，避免贴图感、断层、假边和明显 P 图感。图3只在上传时补充场景要求，没有图3时不要添加文字、水印、品牌或复杂道具。",
-            "productNote": "",
-            "n": 1,
-            "quality": "",
-            "background": "",
-            "version": ""
-          },
-          "uploadLabels": {
-            "model": {
-              "title": "人物图/模特图",
-              "hint": "批量上传要保留的人物；位置、姿势、比例、服装和主体占比都要锁定不变。"
-            },
-            "clothing": {
-              "title": "固定背景图",
-              "hint": "上传固定目标背景；批量人物都放进同一场景，人物光影要自然贴合背景。"
-            },
-            "reference": {
-              "title": "补充参考图",
-              "hint": "可选；补充场景氛围、光线、色调、道具边界或本次客户要求。"
             }
           }
         },
@@ -829,13 +741,14 @@
     {
       "id": "outfit-deleted-modes",
       "value": [
-        "random-background"
+        "random-background",
+        "background-change"
       ]
     },
     {
       "id": "outfit-settings",
       "value": {
-        "model": "tt-image-2.6",
+        "model": "doubao-seedream-5-5",
         "dispatchMode": "manual",
         "aspectRatio": "2:3",
         "imageSize": "2K",
@@ -849,7 +762,7 @@
           "parts": [
             "upper"
           ],
-          "upperLayer": "single",
+          "upperLayer": "inner",
           "wearing": {
             "mode": "follow",
             "values": {
@@ -896,12 +809,12 @@
         "preprocessMode": "original",
         "randomBackgroundFocus": "default",
         "theme": "dark",
-        "prompt": "图2人物图1的姿势，保持图2人物服装一致性",
+        "prompt": "让图1模特穿着图2的内搭。图1的下装保持不变。\n\n穿法跟随图2的扣合、衣摆、袖子和领口状态，但人物姿势、站坐走、重心、手臂腿脚和镜头角度一律以图1为准，绝不复制图2模特的姿势或镜头角度。\n\n图1是唯一人物身份、人体结构和姿势基准，不改变图1人物的身份、骨骼和姿势。",
         "productNote": "",
         "n": 1,
-        "quality": "max",
+        "quality": "",
         "background": "",
-        "version": "sunburst"
+        "version": ""
       }
     },
     {

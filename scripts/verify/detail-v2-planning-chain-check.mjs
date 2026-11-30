@@ -26,6 +26,9 @@ const ROOT = process.cwd();
 const BASELINE = path.join(ROOT, "scripts", "verify", "detail-v2-planning-chain-baseline.json");
 const AS_JSON = process.argv.includes("--json");
 const UPDATE = process.argv.includes("--update");
+// 2026-11-30：seed 合法换版开关。默认仍冻结拦截；只有显式 flag + reason 才允许刷新 seed 哈希，
+// G-2 禁改词表永不解冻结。用于"云端=本地"需要把重新同步的种子纳入版本库的场景。
+const APPROVE_SEED_REFRESH = process.argv.includes("--approve-seed-refresh");
 const REASON_INDEX = process.argv.indexOf("--reason");
 const REASON = REASON_INDEX > -1 ? String(process.argv[REASON_INDEX + 1] || "").trim() : "";
 
@@ -435,10 +438,14 @@ if (existsSync(BASELINE)) {
 }
 
 const frozenViolations = [];
+const approvedSeedChange = APPROVE_SEED_REFRESH && REASON;
 for (const item of FROZEN) {
   const expected = frozenHashes[item.rel];
   if (!expected) continue;
-  if (sha(item.rel) !== expected) frozenViolations.push(item.label + " " + item.rel + " 字节哈希变化");
+  if (sha(item.rel) === expected) continue;
+  // seed 带显式批准+理由时豁免；G-2 禁改词表无任何豁免路径。
+  if (item.rel === REL.seed && approvedSeedChange) continue;
+  frozenViolations.push(item.label + " " + item.rel + " 字节哈希变化");
 }
 
 const beforeSet = new Set(baseline);
@@ -456,14 +463,19 @@ if (UPDATE) {
     console.log("冻结文件已变化，拒绝借基线刷新绕过 G-2 / 发布种子红线：" + frozenViolations.join("；"));
     process.exit(1);
   }
-  for (const item of FROZEN) frozenHashes[item.rel] = sha(item.rel);
+  // 默认只刷新未变化项的哈希（等价原行为）；带 --approve-seed-refresh 时额外刷新 seed。
+  for (const item of FROZEN) {
+    if (item.rel === REL.seed && !approvedSeedChange) continue;
+    frozenHashes[item.rel] = sha(item.rel);
+  }
   writeFileSync(BASELINE, JSON.stringify({
     generatedAt: new Date().toISOString(),
     reason: REASON,
     items: violations,
-    frozenHashes
+    frozenHashes,
+    seedApproval: approvedSeedChange ? { reason: REASON, at: new Date().toISOString() } : undefined
   }, null, 2) + "\n");
-  console.log("基线已刷新：" + violations.length + " 条存量记账；冻结哈希 " + FROZEN.length + " 份");
+  console.log("基线已刷新：" + violations.length + " 条存量记账；冻结哈希 " + FROZEN.length + " 份" + (approvedSeedChange ? "（seed 已批准换版）" : ""));
   process.exit(0);
 }
 

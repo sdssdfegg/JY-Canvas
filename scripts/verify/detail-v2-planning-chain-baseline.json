@@ -1,9 +1,13 @@
 {
-  "generatedAt": "2026-11-15T14:12:10.771Z",
-  "reason": "V216-R1（Owner A 裁决）：解耦 planningActive/v2Planning 门控为仅空选判定，默认 v1/auto 路径真正注入规划 Skill 与 outputSchema.planning；C1 改回默认 payloadA、C2 语义级分支切片、C4/C5 运行时断言（首屏 hero 真绑定），N6 反向固化修正为正默认注入+选板块不注入，新增 C1b/N7-N10 负向对照；53/53 全绿，frozenHashes 字节零改动。",
+  "generatedAt": "2026-11-30T14:57:48.717Z",
+  "reason": "2026-11-30 云端=本地同步：seed 于 11-27 封装 v5.0.5 时重新同步(88320239→3d35856a)，红线扫描无凭据无生图记录，9 entry 不变",
   "items": [],
   "frozenHashes": {
     "prompts/server/detail-skills.js": "e799ac3d830434c749c7f4f940951e763fd111114b31d91d9cc41b72a1ee19ac",
-    "seed/manifest.json": "a48d5d0a29a154b45046cce2471e92b5b13dd56a8b2aaefac5746fba10186011"
+    "seed/manifest.json": "a2fdc7338d81aec01fd292f33ec706501755d57413ce34233ae176fce5db791b"
+  },
+  "seedApproval": {
+    "reason": "2026-11-30 云端=本地同步：seed 于 11-27 封装 v5.0.5 时重新同步(88320239→3d35856a)，红线扫描无凭据无生图记录，9 entry 不变",
+    "at": "2026-11-30T14:57:48.718Z"
   }
 }
