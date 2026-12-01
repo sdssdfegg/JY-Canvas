@@ -94,6 +94,20 @@ try {
     report.screenshotErrors.push({ file: "main-page.png", message: error instanceof Error ? error.message : String(error) });
   }
 
+  try {
+    const promptInput = page.getByPlaceholder("输入你要生成或修改的画面");
+    await promptInput.fill("E0 浏览器交互冒烟测试", { timeout: 5000 });
+    const value = await promptInput.inputValue();
+    const ok = value === "E0 浏览器交互冒烟测试";
+    report.steps.push({ name: "执行主页面真实 UI 输入交互", ok, detail: ok ? "填写快捷生成提示词并回读；未点击生成" : "输入值回读不一致" });
+    if (ok) {
+      await page.screenshot({ path: path.join(artifactDir, "main-page-interaction.png"), fullPage: true, animations: "disabled", timeout: 10000 });
+      report.screenshots.push("artifacts/browser-smoke/main-page-interaction.png");
+    }
+  } catch (error) {
+    report.steps.push({ name: "执行主页面真实 UI 输入交互", ok: false, detail: error instanceof Error ? error.message : String(error) });
+  }
+
   await page.getByRole("button", { name: "一键详情/主图", exact: true }).click({ force: true, timeout: 10000 });
   await page.locator(".detailWorkbench").waitFor({ state: "visible", timeout: 20000 });
   await page.getByText("内容输入（可选）", { exact: true }).waitFor({ state: "visible" });

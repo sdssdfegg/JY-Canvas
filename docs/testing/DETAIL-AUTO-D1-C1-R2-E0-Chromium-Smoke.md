@@ -27,7 +27,7 @@
 2. 等待 http://127.0.0.1:8787/ 返回 HTTP 200。
 3. 启动 Playwright 管理的真实 Chromium。
 4. 打开主页面并确认应用壳可见，先保存主页面截图。
-5. 点击「一键详情/主图」，确认 .detailWorkbench 与内容输入区出现。
+5. 在主页面提示词框执行一次非生成型输入交互并回读；随后点击「一键详情/主图」，确认 .detailWorkbench 与内容输入区出现。
 6. 在商品名称输入框输入测试文本并回读。
 7. 检查 console.error / pageerror，记录失败请求与外部请求。
 8. 保存主页面/详情页面截图、JSON 报告、Markdown 报告与服务端日志。
@@ -36,6 +36,7 @@
 
 ## 产物
 - artifacts/browser-smoke/main-page.png
+- artifacts/browser-smoke/main-page-interaction.png
 - artifacts/browser-smoke/detail-main-smoke.png
 - artifacts/browser-smoke/report.json
 - artifacts/browser-smoke/report.md
