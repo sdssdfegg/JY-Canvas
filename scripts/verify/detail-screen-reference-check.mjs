@@ -27,7 +27,10 @@ try {
   app.use(express.json({ limit: "2mb" }));
   registerAssetsRoutes(app);
   app.post("/test-image-forward", imageForwardUpload.array("image", IMAGE_UPLOAD_PARSE_CEILING), (req, res) => {
-    res.json({ files: (req.files || []).map((file) => ({ name: file.originalname, size: file.size, mimeType: file.mimetype })) });
+    res.json({
+      files: (req.files || []).map((file) => ({ name: file.originalname, size: file.size, mimeType: file.mimetype })),
+      referenceMeta: req.body?.referenceMeta || "[]"
+    });
   });
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -233,7 +236,11 @@ try {
     assert.equal(JSON.parse(form.get("referenceMeta"))[2].screenId, "screen-A");
     const received = await fetch(base + "/test-image-forward", { method: "POST", body: form });
     assert.equal(received.status, 200);
-    assert.deepEqual((await received.json()).files.map((item) => item.name), ["product.png", "global.png", "screen-a.png"]);
+    const serverPayload = await received.json();
+    assert.deepEqual(serverPayload.files.map((item) => item.name), ["product.png", "global.png", "screen-a.png"]);
+    assert.deepEqual(JSON.parse(serverPayload.referenceMeta).map((item) => [item.role, item.index]), [
+      ["product", 0], ["reference", 1], ["screen-reference", 2]
+    ]);
     const b = buildDetailImageAttachments([product], [global], [screenB], "screen-B");
     assert.equal(b.files[2].name, "screen-b.png");
     assert.equal(b.referenceMeta[2].screenId, "screen-B");
