@@ -77,13 +77,13 @@ async function writeIndex(index) {
 }
 
 function publicAsset(record) {
-  const reference = record.role === "screen-reference"
+  const reference = (record.role === "screen-reference"
     ? record.references?.find((item) => item.scope === "screen" && item.groupId === record.groupId
       && String(item.screenId ?? "") === String(record.screenId ?? ""))
     : record.references?.find((item) => item.scope === "group")
       || record.references?.find((item) => item.scope !== "screen")
-      || record.references?.[0]
-      || { scope: record.scope, groupId: record.groupId || null, screenId: record.screenId ?? null };
+      || record.references?.[0])
+    || { scope: record.scope, groupId: record.groupId || null, screenId: record.screenId ?? null };
   return {
     assetId: record.assetId,
     role: record.role,
@@ -234,19 +234,24 @@ export async function releaseDetailAssets(assetIds, options = {}) {
   return { deleted: removed.map((record) => record.assetId), retained };
 }
 
-export async function getDetailAssetRecord(assetId) {
+export async function getDetailAssetRecord(assetId, options = {}) {
   const id = validateAssetId(assetId);
   const index = await readIndex();
   const record = index.assets[id];
   if (!record) throw new Error("detail_asset_not_found");
+  if (record.role === "screen-reference"
+    && (String(options.groupId || "") !== String(record.groupId || "")
+      || String(options.screenId ?? "") !== String(record.screenId ?? ""))) {
+    throw new Error("detail_asset_reference_mismatch");
+  }
   const filePath = assetFilePath(record.assetId, record.filename);
   const info = await stat(filePath).catch(() => null);
   if (!info?.isFile()) throw new Error("detail_asset_file_missing");
   return { asset: publicAsset(record), filePath };
 }
 
-export async function readDetailAsset(assetId) {
-  const { asset, filePath } = await getDetailAssetRecord(assetId);
+export async function readDetailAsset(assetId, options = {}) {
+  const { asset, filePath } = await getDetailAssetRecord(assetId, options);
   const buffer = await readFile(filePath);
   return { asset, buffer };
 }
