@@ -17,7 +17,7 @@ import { useDetailCountSync } from "./detail-count-sync.js";
 import { createManualDetailGroup } from "./detail-manual-group.js";
 import { DETAIL_GROUPS_KEY, DETAIL_PRESETS_KEY, defaultState, detailDefaults } from "../../shared/app-defaults.js";
 import { writeJsonStorage } from "../../lib/storage/json-storage.js";
-import { prepareImageFilesForChannel, referenceMetaFromFiles } from "../upload/reference-upload.js";
+import { prepareImageFilesForChannel, referenceMetaFromFiles, detailScreenReferenceMeta } from "../upload/reference-upload.js";
 import { generateImages as apiGenerateImages } from "../../api/images.js";
 import { saveImageRequest } from "../../api/save.js";
 import { createDetailPrompts } from "../../api/prompts.js";
@@ -491,7 +491,7 @@ export function useDetailState({
     const runReferenceMeta = [
       ...referenceMetaFromFiles(selectedProductFiles, "product"),
       ...referenceMetaFromFiles(selectedReferenceFiles, "reference", selectedProductFiles.length),
-      ...referenceMetaFromFiles(selectedScreenReferenceFiles, "screen-reference", selectedProductFiles.length + selectedReferenceFiles.length)
+      ...detailScreenReferenceMeta(selectedScreenReferenceFiles, selectedProductFiles.length + selectedReferenceFiles.length, prompt.screen)
     ];
     const runModel = models.find((item) => item.value === group.params.model) || models[0];
     const maxInputImages = modelCapabilities(group.params.model, config.routing || config).maxInputImages;
