@@ -20,6 +20,7 @@
 //   videoApi / appendReferenceFiles(createReferenceUpload) /
 //   referenceApi / refreshSaveDirectory(useSaveDirectory) / previewNavigationItems(useMemo) / detailApi / generate(P6-4 钩)。
 //   handler 只在事件回调与 effect 内被调用（均在渲染之后），无前向引用；effect 的依赖数组不含 handler。
+import { useCallback } from "react";
 import { imageFilesFromClipboard } from "../../shared/image-input.js";
 import { dragDownloadDateStamp, referenceSource } from "../../shared/result-image.js";
 import { copyTextToClipboard } from "../../shared/dom-actions.js";
@@ -111,12 +112,14 @@ export function useMainHandlers(ctx) {
 
 
 
-  function addEvent(label, detail) {
+  // Stable identity is required by effects in downstream hooks (notably detail asset restore).
+  // React state setters are stable, so this callback remains stable across App renders.
+  const addEvent = useCallback((label, detail) => {
     setEvents((current) => [
       { time: new Date().toLocaleTimeString("zh-CN", { hour12: false }), label, detail },
       ...current
     ].slice(0, 6));
-  }
+  }, [setEvents]);
 
   // 实现在 src/shared/dom-actions.js（两侧同一份，20 行逐字节一致）。
   // 这里只保留闭包绑定壳：捕获本组件的 addEvent，14 处调用点因此无需改动。
