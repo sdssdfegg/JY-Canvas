@@ -126,6 +126,8 @@ const ORDER = [
   "detail-count-sync-check",
   // 按屏图片策略：需求/场景主导屏不放产品图、参考图优先（2026-11-30）。
   "detail-screen-image-policy-check",
+  // D1-B：详情素材服务端持久化、资产引用保护、路径安全与前端引用契约（HTTP 集成测试，无真实模型）。
+  "detail-asset-persistence-check",
   // auth-key-parity：前后端 KEY 清洗规则逐用例一致（登记表第 13 行"后续可抽共享测试用例"）。
   // runtime-config-baseline：守住 server/core/runtime-config.js 的默认值
   // （超时 / 并发 / 缓存策略都是历史实测调校出来的，改了不报错、只改出图行为，

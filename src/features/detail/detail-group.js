@@ -14,7 +14,7 @@ import { sanitizeStoredImage } from "../storage/storage-store.js";
 // stylePack 供详情头部展示，productFiles/referenceFiles 写盘清空，results 为旧数据兼容槽位。
 const DETAIL_GROUP_STORAGE_KEYS = [
   "id", "label", "name", "createdAt", "status", "params", "prompts",
-  "stylePack", "productFiles", "referenceFiles", "results",
+  "stylePack", "productFiles", "referenceFiles", "assetRefs", "results",
   // V2-COUNT-MODE：规划冲突提示需跨刷新保留。
   "planningConflict",
   // P1 数量联动：组类型（manual/ai，明确标记不用 prompt.source 推断）+ 数量缩减时的可恢复暂存区。
@@ -327,6 +327,32 @@ export function sanitizeDetailResultForStorage(result) {
   };
 }
 
+function sanitizeDetailAssetRef(asset) {
+  if (!asset || typeof asset !== "object" || !String(asset.assetId || "")) return null;
+  return {
+    assetId: String(asset.assetId),
+    role: String(asset.role || ""),
+    scope: String(asset.scope || "group"),
+    groupId: asset.groupId ? String(asset.groupId) : null,
+    screenId: asset.screenId ?? null,
+    mimeType: String(asset.mimeType || ""),
+    size: Math.max(0, Number(asset.size) || 0),
+    createdAt: Number(asset.createdAt) || 0,
+    name: String(asset.name || "detail-asset")
+  };
+}
+
+function sanitizeDetailAssetRefs(value) {
+  if (!value || typeof value !== "object") return { product: [], reference: [] };
+  const clean = (items) => (Array.isArray(items) ? items : [])
+    .map(sanitizeDetailAssetRef)
+    .filter(Boolean);
+  return {
+    product: clean(value.product),
+    reference: clean(value.reference)
+  };
+}
+
 export function sanitizeDetailGroupsForStorage(groups) {
   return (Array.isArray(groups) ? groups : []).map((group) => {
     const source = group || {};
@@ -334,6 +360,7 @@ export function sanitizeDetailGroupsForStorage(groups) {
     DETAIL_GROUP_STORAGE_KEYS.forEach((key) => {
       if (Object.prototype.hasOwnProperty.call(source, key)) next[key] = source[key];
     });
+    if (Object.prototype.hasOwnProperty.call(source, "assetRefs")) next.assetRefs = sanitizeDetailAssetRefs(source.assetRefs);
     return {
       ...next,
       productFiles: [],
@@ -364,6 +391,7 @@ export function loadDetailGroups() {
     status: group?.status || "success",
     productFiles: [],
     referenceFiles: [],
+    ...(group?.assetRefs ? { assetRefs: sanitizeDetailAssetRefs(group.assetRefs) } : {}),
     params: normalizeDetailSettings(group?.params || {}),
     prompts: (group?.prompts || []).map((prompt, promptIndex) => ({
       ...prompt,

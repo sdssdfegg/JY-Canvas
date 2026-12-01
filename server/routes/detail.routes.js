@@ -33,6 +33,7 @@
 //     （detail-ai.js:8 / detail-middleware.js:12 引用它）。
 //
 import { upload } from "../core/uploads.js";
+import { createDetailAsset, attachDetailAssets, releaseDetailAssets } from "../core/detail-assets.js";
 import {
   resolveApiKey,
   imageFailureMessage,
@@ -47,6 +48,8 @@ export function registerDetailRoutes(app) {
     { name: "productImage", maxCount: 6 },
     { name: "referenceImage", maxCount: 6 }
   ]), async (req, res) => {
+    let stagedAssetIds = [];
+    let stagedAssetGroupId = "";
     try {
       const payload = req.body?.payload
         ? JSON.parse(req.body.payload)
@@ -55,6 +58,14 @@ export function registerDetailRoutes(app) {
         ...((req.files?.productImage || []).map((file, index) => ({ ...file, detailRole: "product", detailIndex: index }))),
         ...((req.files?.referenceImage || []).map((file, index) => ({ ...file, detailRole: "reference", detailIndex: index })))
       ];
+      // 先把上传原图安全落盘为 draft 资产，再调用策划服务；素材落盘失败时不先消耗模型请求。
+      for (const file of files) {
+        const asset = await createDetailAsset(file, {
+          role: file.detailRole === "product" ? "product" : "global-reference",
+          scope: "draft"
+        });
+        stagedAssetIds.push(asset.assetId);
+      }
       const apiKey = resolveApiKey(payload.apiKey);
       let aiPlan = null;
       let aiError = "";
@@ -108,11 +119,30 @@ export function registerDetailRoutes(app) {
           aiError
         }
       );
+      // 原始素材已经在 AI 调用前落盘；现在绑定真实分组引用，再释放临时 draft 引用。
+      stagedAssetGroupId = String(group?.id || "");
+      if (stagedAssetIds.length && !stagedAssetGroupId) throw new Error("detail_asset_group_id_missing");
+      const attachedAssets = stagedAssetIds.length
+        ? await attachDetailAssets(stagedAssetIds, { scope: "group", groupId: stagedAssetGroupId })
+        : [];
+      group.assetRefs = {
+        product: attachedAssets.filter((asset) => asset.role === "product"),
+        reference: attachedAssets.filter((asset) => asset.role === "global-reference")
+      };
+      if (stagedAssetIds.length) {
+        await releaseDetailAssets(stagedAssetIds, { scope: "draft" });
+      }
       // S1-b：planning 作为响应独立顶层字段返回（与 group 平级），绝不挂进 group，
       // 避免污染预设/分组/历史数据并被发布种子扩散（执行单 §5.3）。
       const planning = aiPlan?.plan?.planning ?? null;
       res.json({ ok: true, group, planning });
     } catch (error) {
+      if (stagedAssetIds.length) {
+        if (stagedAssetGroupId) {
+          await releaseDetailAssets(stagedAssetIds, { scope: "group", groupId: stagedAssetGroupId }).catch(() => {});
+        }
+        await releaseDetailAssets(stagedAssetIds, { scope: "draft" }).catch(() => {});
+      }
       res.status(400).json({
         ok: false,
         message: error instanceof Error ? error.message : "详情提示词生成失败"

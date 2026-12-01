@@ -17,7 +17,6 @@ import { useDetailCountSync } from "./detail-count-sync.js";
 import { createManualDetailGroup } from "./detail-manual-group.js";
 import { DETAIL_GROUPS_KEY, DETAIL_PRESETS_KEY, defaultState, detailDefaults } from "../../shared/app-defaults.js";
 import { writeJsonStorage } from "../../lib/storage/json-storage.js";
-import { addFilesByRole, removeFilesByRole } from "../../shared/image-input.js";
 import { prepareImageFilesForChannel, referenceMetaFromFiles } from "../upload/reference-upload.js";
 import { generateImages as apiGenerateImages } from "../../api/images.js";
 import { saveImageRequest } from "../../api/save.js";
@@ -32,6 +31,7 @@ import {
   routingFields
 } from "../../shared/routing.js";
 import { saveHistoryResults } from "../storage/storage-store.js";
+import { createDetailAssetState, createDetailAssetActions, canCreateDetailPromptPlan, createDetailGroupAssetSnapshot, releaseEvictedDetailGroupAssets, canGenerateDetailPrompt, canGenerateDetailGroup, releaseDetailGroupAssets, MAX_DETAIL_FILES } from "./detail-asset-persistence.mjs";
 // V214 P0：可选详情内容板块（会话态，不持久化、不进 detailSettings / 预设 / 发布种子）。
 import { moveItemByDrop } from "../../shared/list-order.js";
 import { validateSectionItem, serializeSelectedSections } from "./detail-sections.js";
@@ -52,8 +52,6 @@ import { validateSectionItem, serializeSelectedSections } from "./detail-section
 //      COUNT_OPTIONS 为快捷生成 / 详情 / 参考三处共用，留在 App 作为 props 下发（同 V59 口径）。
 //   5. rerunResult 留 App：它被快捷生成上下文菜单与画板共用，但需要 detailGroups 做结果反查
 //      （findDetailPromptByResult）⇒ 留 App 并经 detailApi.findDetailPromptByResult / detailApi.generateDetailPrompt 调用。
-
-const MAX_DETAIL_FILES = 6;
 
 // V218 P0：一键详情生图的前端兜底超时。实测服务端 IMAGE_REQUEST_TIMEOUT_MS = 900000ms
 //（15min，server/core/runtime-config.js:16），前端取 +30s 缓冲 = 930000ms。
@@ -99,7 +97,6 @@ const workflowOptions = [
   { value: "shein-detail", label: "SHEIN / 详情页" },
   { value: "temu-detail", label: "Temu / 详情页" }
 ];
-
 const copywritingOptions = [
   { value: "need", label: "需要文案" },
   { value: "blank", label: "文案留白" },
@@ -179,9 +176,21 @@ export function useDetailState({
   const detailProductInputRef = useRef(null);
   const detailReferenceInputRef = useRef(null);
   const stitchDragRef = useRef(null);
-  // V218 P0：组级生成 in-flight 锁，挡住异步 setState 窗口内的重复提交。
+  // 组级生成 in-flight 锁，挡住异步 setState 窗口内的重复提交。
   const detailGroupInFlightRef = useRef(false);
   const detailGroupsRef = useRef(detailGroups); // 异步回写前判定目标屏是否仍存在
+  const detailAssetState = createDetailAssetState(detailProductInputRef, detailGroups);
+  detailAssetState.productFiles = detailProductFiles;
+  detailAssetState.referenceFiles = detailReferenceFiles;
+  detailAssetState.addEvent = addEvent;
+  const detailAssetActions = createDetailAssetActions(detailProductInputRef, detailAssetState, {
+    setProductFiles: setDetailProductFiles,
+    setReferenceFiles: setDetailReferenceFiles,
+    setGroups: setDetailGroups,
+    groupsRef: detailGroupsRef,
+    addEvent
+  });
+  const { addDetailFiles, removeDetailFile, clearDetailFiles } = detailAssetActions;
   const { applyCountSync, syncFromGroup, toggleAndSync, guardBatchEmpty } = useDetailCountSync({ detailGroupsRef, setDetailGroups, setDetailSettings, clampDetailCount, activeDetailGroupId });
 
   const detailModel = models.find((item) => item.value === detailSettings.model) || models[0];
@@ -238,6 +247,13 @@ export function useDetailState({
     writeJsonStorage(DETAIL_GROUPS_KEY, sanitizeDetailGroupsForStorage(detailGroups));
   }, [detailGroups]);
 
+  // 恢复当前草稿与 AI 分组的持久化素材；资产生命周期逻辑集中在 detail-asset-persistence。
+  useEffect(() => {
+    let cancelled = false;
+    void detailAssetActions.restore(() => cancelled);
+    return () => { cancelled = true; };
+  }, [detailAssetActions, addEvent]);
+
   // V218 P1：会话态按 groupId 关联，切到别的分组立刻清空，杜绝跨组串值。
   useEffect(() => {
     if (detailPlanningContext?.groupId && detailPlanningContext.groupId !== activeDetailGroupId) {
@@ -289,22 +305,6 @@ export function useDetailState({
       if (key === "reverseScreens") next.reverseScreens = clampReverseScreens(value);
       return next;
     });
-  }
-
-  function addDetailFiles(role, fileList) {
-    addFilesByRole(role, fileList, role === "product" ? detailProductFiles.length : detailReferenceFiles.length,
-      MAX_DETAIL_FILES, `${role === "product" ? "产品图" : "参考图"}最多 ${MAX_DETAIL_FILES} 张`,
-      "一键详情", addEvent, setDetailProductFiles, setDetailReferenceFiles);
-  }
-
-  function removeDetailFile(role, index) {
-    removeFilesByRole(role, index, setDetailProductFiles, setDetailReferenceFiles);
-  }
-
-  // V82（上传模块清除按钮统一）：一键清空某 role 全部文件（区别于按 index 删除）。
-  function clearDetailFiles(role) {
-    if (role === "product") setDetailProductFiles([]);
-    else setDetailReferenceFiles([]);
   }
 
   const {
@@ -384,8 +384,8 @@ export function useDetailState({
   }
 
   async function createDetailPromptPlan() {
-    // V218 P0：planning 中重复提交直接返回，防异步窗口内二次规划。
     if (detailStatus === "planning") return;
+    if (!canCreateDetailPromptPlan(detailAssetState, addEvent)) return;
     if (detailProductFiles.length === 0) {
       addEvent("一键详情", "请至少上传一张产品图");
       return;
@@ -426,16 +426,15 @@ export function useDetailState({
       productUpload.files.forEach((file) => form.append("productImage", file, file.name));
       referenceUpload.files.forEach((file) => form.append("referenceImage", file, file.name));
       const payload = await createDetailPrompts(form);
-      // V217 S1-c：planning 是响应独立顶层字段（与 group 平级），只接进会话态；
-      // V218 P1：用通用空槽位工厂落盘前内存快照，groupId 与本组绑定，切组自动清空。
-      // group 构造与 setDetailGroups 保持原样，禁止把 planning / planningContext 挂上去。
-      const group = {
-        ...payload.group,
-        productFiles: [...productUpload.files],
-        referenceFiles: [...referenceUpload.files]
-      };
+      // 素材在 /api/detail-prompts 服务端请求内已先行落盘，并绑定为 group assetRefs。
+      // 保持原 planning 请求形状，不额外发起上传请求，以免破坏既有 D1-A 请求链契约。
+      const group = createDetailGroupAssetSnapshot(payload.group, productUpload.files, referenceUpload.files);
       setDetailPlanningContext(serializePlanningContext(createEmptyPlanningContext(payload?.planning ?? null, group.id)));
-      setDetailGroups((current) => [group, ...current].slice(0, 20));
+      const previousGroups = detailGroupsRef.current || detailGroups;
+      const nextGroups = [group, ...previousGroups].slice(0, 20);
+      detailGroupsRef.current = nextGroups;
+      setDetailGroups(nextGroups);
+      releaseEvictedDetailGroupAssets(previousGroups, nextGroups, addEvent);
       setActiveDetailGroupId(group.id);
       setDetailInfoSelection(null);
       setDetailStatus("ready");
@@ -463,7 +462,7 @@ export function useDetailState({
   }
 
   async function generateDetailPrompt(group, prompt, index = 0, count = 1) {
-    // V2-COUNT-MODE：任何入口（单屏/重刷/重试）都不得为空屏提交图像模型。
+    if (!canGenerateDetailPrompt(group, detailAssetState, prompt, addEvent, updateDetailPrompt)) return [];
     if (prompt?.shouldGenerate === false || prompt?.isEmptyScreen) {
       addEvent("一键详情", `第${prompt?.screen ?? "?"}屏无独立内容，已跳过生成`);
       return;
@@ -598,7 +597,7 @@ export function useDetailState({
     // V218 P0：同步 in-flight 锁，挡住 setState 异步窗口内的重复提交（连点只发起一次）。
     if (detailGroupInFlightRef.current) return;
     const group = detailGroups.find((item) => item.id === groupId);
-    if (!group) return;
+    if (!group || !canGenerateDetailGroup(group, detailAssetState, addEvent)) return;
     if (!normalizeApiKeyInput(settings.apiKey) && !config.hasServerKey) {
       setError("请先在左下角设置里填写 API Key");
       setIsSettingsOpen(true);
@@ -712,6 +711,9 @@ export function useDetailState({
   // V215 P1：结果分组删除。同时清掉指向该分组的结果选中态（detailInfoSelection 含 groupId）。
   // 删除激活分组后，下方 useEffect 会把 activeDetailGroupId 重置为剩余首组。
   function deleteDetailGroup(groupId) {
+    const targetGroup = detailGroupsRef.current.find((group) => group.id === groupId)
+      || detailGroups.find((group) => group.id === groupId);
+    releaseDetailGroupAssets(targetGroup, addEvent);
     setDetailGroups((current) => current.filter((group) => group.id !== groupId));
     setDetailInfoSelection((current) => (
       current && current.groupId === groupId ? null : current

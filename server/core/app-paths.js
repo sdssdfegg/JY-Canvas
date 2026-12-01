@@ -60,6 +60,9 @@ export const historyFile = path.join(dataDir, "history.json");
 export const historyBackupFile = path.join(dataDir, "history.backup.json");
 export const historyImageDir = path.join(dataDir, "history-images");
 export const referenceAssetDir = path.join(dataDir, "reference-assets");
+// 一键详情素材原图/工作副本持久化区，与生成结果历史图物理隔离。
+export const detailAssetDir = path.join(dataDir, "detail-assets");
+export const detailAssetIndexFile = path.join(detailAssetDir, "index.json");
 export const resultDir = path.join(dataDir, "results");
 export const uploadTempDir = path.join(rootDir, "tmp", "uploads");
 export const appSettingsFile = path.join(dataDir, "app-settings.json");
