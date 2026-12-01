@@ -2,6 +2,7 @@ import { canvasToBlob } from "../../shared/canvas-blob.js";
 import { DETAIL_GROUPS_KEY, DETAIL_PRESETS_KEY, detailDefaults, referenceDefaults } from "../../shared/app-defaults.js";
 import { readJsonStorage } from "../../lib/storage/json-storage.js";
 import { sanitizeStoredImage } from "../storage/storage-store.js";
+import { sanitizeScreenReferenceForStorage } from "./detail-screen-reference.mjs";
 
 // 详情页分组 / 拼图域工厂 —— 全部函数体从 src/main.jsx 逐字抽出，未改一行逻辑。
 // 形态同 RF-066~070：普通工厂（不 import React、无 useState/useCallback/useMemo）。
@@ -32,7 +33,7 @@ const DETAIL_PROMPT_STORAGE_KEYS = [
   // V2-COUNT-MODE：空屏标记需持久化，刷新后前端仍能跳过。
   "shouldGenerate", "isEmptyScreen",
   // 手动分屏：source 字段值为 manual 时标记用户自主新增（不来自 AI 策划）；screen 是稳定唯一 ID（组内不复用）。
-  "source"
+  "source", "screenReference"
 ];
 
 export function createDetailGroup(deps) {
@@ -373,7 +374,8 @@ export function sanitizeDetailGroupsForStorage(groups) {
         });
         return {
           ...nextPrompt,
-          results: (sourcePrompt.results || []).map(sanitizeDetailResultForStorage)
+          results: (sourcePrompt.results || []).map(sanitizeDetailResultForStorage),
+          ...(sourcePrompt.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(sourcePrompt.screenReference) } : {})
         };
       })
     };
@@ -396,6 +398,7 @@ export function loadDetailGroups() {
     prompts: (group?.prompts || []).map((prompt, promptIndex) => ({
       ...prompt,
       screen: Number(prompt?.screen || promptIndex + 1),
+      ...(prompt?.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(prompt.screenReference) } : {}),
       enabled: prompt?.enabled !== false,
       status: prompt?.status === "running" ? "idle" : (prompt?.status || "idle"),
       results: (prompt?.results || []).map((result, resultIndex) => ({
