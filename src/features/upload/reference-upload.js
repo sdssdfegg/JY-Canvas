@@ -341,7 +341,8 @@ export function detailScreenReferenceMeta(files, startIndex = 0, screenId = "") 
 export function buildDetailImageAttachments(productFiles = [], globalReferenceFiles = [], screenReferenceFiles = [], screenId = "") {
   const products = Array.isArray(productFiles) ? productFiles : [];
   const globals = Array.isArray(globalReferenceFiles) ? globalReferenceFiles : [];
-  const screens = Array.isArray(screenReferenceFiles) ? screenReferenceFiles.slice(0, 1) : [];
+  const screens = Array.isArray(screenReferenceFiles) ? screenReferenceFiles : [];
+  if (screens.length > 1) throw new Error("单屏最多允许一张视觉参考图，请先清理异常素材");
   return {
     files: [...products, ...globals, ...screens],
     referenceMeta: [
