@@ -820,12 +820,13 @@ export function useDetailState({
     const prompt = [...(group?.prompts || []), ...(group?.parkedPrompts || [])].find((item) => item.screen === screen);
     const asset = prompt?.screenReference?.assetRefs?.[0];
     const baseText = prompt?.screenReference?.baseText ?? stripScreenReferenceGuidance(prompt?.text || "");
+    const defaultOverrides = normalizeScreenReference().overrides;
     const nextGroups = detailGroupsRef.current.map((item) => item.id !== groupId ? item : ({
       ...item,
       prompts: (item.prompts || []).map((entry) => entry.screen === screen
-        ? { ...entry, screenReference: { assetRefs: [], overrides: normalizeScreenReference(entry.screenReference).overrides, baseText }, text: baseText } : entry),
+        ? { ...entry, screenReference: { assetRefs: [], overrides: defaultOverrides, baseText }, text: baseText } : entry),
       parkedPrompts: (item.parkedPrompts || []).map((entry) => entry.screen === screen
-        ? { ...entry, screenReference: { assetRefs: [], overrides: normalizeScreenReference(entry.screenReference).overrides, baseText }, text: baseText } : entry)
+        ? { ...entry, screenReference: { assetRefs: [], overrides: defaultOverrides, baseText }, text: baseText } : entry)
     }));
     detailGroupsRef.current = nextGroups;
     setDetailGroups(nextGroups);
