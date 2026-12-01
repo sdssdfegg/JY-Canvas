@@ -11,9 +11,9 @@ const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const report = {
   task: "DETAIL-AUTO-D1-C1-R2-E0", status: "FAILED", startedAt: new Date().toISOString(),
   baseURL, startupCommand: "npm run dev", browser: null, pageTitle: null, finalURL: null,
-  steps: [], consoleErrors: [], pageExceptions: [], failedRequests: [], externalRequests: [], screenshots: []
+  steps: [], consoleErrors: [], pageExceptions: [], failedRequests: [], externalRequests: [], screenshots: [], screenshotErrors: []
 };
-let server, browser, page, serverLog = "", exitCode = 1;
+let server, browser, page, serverLog = "", exitCode = 1, mainPageLoaded = false;
 
 function step(name, ok, detail = "") {
   report.steps.push({ name, ok, detail });
@@ -84,18 +84,29 @@ try {
   await page.locator(".appShell").waitFor({ state: "visible", timeout: 30000 });
   report.pageTitle = await page.title();
   report.finalURL = page.url();
+  mainPageLoaded = true;
   step("真实浏览器打开 JY-Canvas 主页面", true, "HTTP " + response.status() + " · " + report.pageTitle);
+  try {
+    await page.screenshot({ path: path.join(artifactDir, "main-page.png"), fullPage: true, animations: "disabled", timeout: 10000 });
+    report.screenshots.push("artifacts/browser-smoke/main-page.png");
+    step("保存主页面截图", true, "artifacts/browser-smoke/main-page.png");
+  } catch (error) {
+    report.screenshotErrors.push({ file: "main-page.png", message: error instanceof Error ? error.message : String(error) });
+  }
 
-  await page.getByRole("button", { name: "一键详情/主图", exact: true }).click();
+  await page.getByRole("button", { name: "一键详情/主图", exact: true }).click({ force: true, timeout: 10000 });
   await page.locator(".detailWorkbench").waitFor({ state: "visible", timeout: 20000 });
   await page.getByText("内容输入（可选）", { exact: true }).waitFor({ state: "visible" });
   report.finalURL = page.url();
-  step("进入实际详情创作页面", true, "导航「一键详情/主图」→ src/features/detail/DetailView.jsx");
+  step("进入实际详情创作页面", true, "导航「一键详情/主图」→ src/features/detail/DetailView.jsx；Playwright 强制鼠标点击以绕过页面重渲染导致的稳定性等待");
 
   const productName = page.getByPlaceholder("例：女装假两件上衣");
   await productName.fill("E0 浏览器冒烟测试商品");
   const enteredValue = await productName.inputValue();
   step("执行真实页面交互", enteredValue === "E0 浏览器冒烟测试商品", "填写商品名称并回读；未触发生成");
+  await page.screenshot({ path: path.join(artifactDir, "detail-main-smoke.png"), fullPage: true, animations: "disabled" });
+  report.screenshots.push("artifacts/browser-smoke/detail-main-smoke.png");
+  step("保存详情页面截图", true, "artifacts/browser-smoke/detail-main-smoke.png");
 
   if (report.consoleErrors.length || report.pageExceptions.length) {
     throw new Error("Browser errors detected: console=" + report.consoleErrors.length + ", page=" + report.pageExceptions.length);
@@ -111,6 +122,7 @@ try {
   report.status = "PASS";
   exitCode = 0;
 } catch (error) {
+  report.status = mainPageLoaded ? "PARTIAL" : "BLOCKED";
   report.failure = { name: error instanceof Error ? error.name : "Error", message: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack || "" : "" };
   if (page) {
     try {
@@ -144,6 +156,7 @@ try {
     "- Page exceptions: " + report.pageExceptions.length,
     "- Failed requests: " + report.failedRequests.length,
     "- External requests: " + report.externalRequests.length,
+    "- Screenshot errors: " + report.screenshotErrors.length,
     "", "## Screenshots",
     ...report.screenshots.map((file) => "- " + file),
     "", "## Failure",

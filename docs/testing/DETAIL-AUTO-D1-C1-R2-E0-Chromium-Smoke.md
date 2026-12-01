@@ -19,22 +19,23 @@
 - GitHub-hosted Ubuntu runner 可安装并运行真实 Chromium；
 - 可驱动页面、收集 console/pageerror/requestfailed、保存截图；
 - 不要求 Windows 本地浏览器；
-- 专用 workflow 在 npm ci 后安装精确版本 playwright@1.65.1，使用 --no-save --package-lock=false。这将测试运行时限定在 CI，不改 package.json / package-lock.json，也不进入产品运行时依赖。
+- 专用 workflow 在 npm ci 后先执行 npm run build && npm run build:assets，生成 server 启动必须引用的 server/static-assets.generated.js；随后安装精确版本 playwright@1.65.1，使用 --no-save --package-lock=false。这将测试运行时限定在 CI，不改 package.json / package-lock.json，也不进入产品运行时依赖。
 
 ## 测试内容
 脚本：scripts/browser/detail-auto-d1c1-r2-e0-smoke.mjs
 1. 通过仓库现有 npm run dev 启动服务。
 2. 等待 http://127.0.0.1:8787/ 返回 HTTP 200。
 3. 启动 Playwright 管理的真实 Chromium。
-4. 打开主页面并确认应用壳可见。
+4. 打开主页面并确认应用壳可见，先保存主页面截图。
 5. 点击「一键详情/主图」，确认 .detailWorkbench 与内容输入区出现。
 6. 在商品名称输入框输入测试文本并回读。
 7. 检查 console.error / pageerror，记录失败请求与外部请求。
-8. 保存全页截图、JSON 报告、Markdown 报告与服务端日志。
+8. 保存主页面/详情页面截图、JSON 报告、Markdown 报告与服务端日志。
 
 不触发「生成分段提示词」、批量生成、单屏生成、文本模型探针或图片模型请求。冒烟不需要 API Key / 登录态；必要条件缺失时必须报告失败。
 
 ## 产物
+- artifacts/browser-smoke/main-page.png
 - artifacts/browser-smoke/detail-main-smoke.png
 - artifacts/browser-smoke/report.json
 - artifacts/browser-smoke/report.md
