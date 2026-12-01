@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: detail-auto-d1c1-r2-e0-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   chromium-smoke:
@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - name: Install application dependencies from lockfile
         run: npm ci
+      - name: Build frontend and generate server bootstrap asset module
+        run: npm run build && npm run build:assets
       - name: Install pinned Playwright test runtime
         run: npm install --no-save --package-lock=false playwright@1.65.1
       - name: Install real Chromium and Linux dependencies
