@@ -485,6 +485,12 @@ export function useDetailState({
       ? prompt.referenceFileIndexes.map((fileIndex) => referenceFiles[fileIndex]).filter(Boolean)
       : referenceFiles.slice(0, 1);
     const screenReference = group.kind === "manual" ? null : normalizeScreenReference(prompt.screenReference);
+    if (screenReference?.assetRefs?.length > 1) {
+      const message = "当前屏保存了多张单屏参考图，第一版只支持一张；请删除后重新上传。系统未静默丢弃素材。";
+      updateDetailPrompt(group.id, prompt.screen, { status: "failed", error: message, generationMs: null });
+      addEvent("单屏参考图", message);
+      return [];
+    }
     const selectedScreenReferenceFiles = screenReference?.assetRefs?.length && prompt.screenReference?.file
       ? [prompt.screenReference.file] : [];
     const { files: runFiles, referenceMeta: runReferenceMeta } = buildDetailImageAttachments(
@@ -776,7 +782,7 @@ export function useDetailState({
     const currentGroup = detailGroupsRef.current.find((group) => group.id === groupId);
     const currentPrompt = [...(currentGroup?.prompts || []), ...(currentGroup?.parkedPrompts || [])].find((item) => item.screen === screen);
     if (!currentGroup || !currentPrompt || currentGroup.kind === "manual") return false;
-    const oldAsset = currentPrompt.screenReference?.assetRefs?.[0];
+    const oldAssets = currentPrompt.screenReference?.assetRefs || [];
     try {
       const form = new FormData();
       form.set("role", "screen-reference");
@@ -800,9 +806,9 @@ export function useDetailState({
       }));
       detailGroupsRef.current = nextGroups;
       setDetailGroups(nextGroups);
-      if (oldAsset?.assetId) {
+      if (oldAssets.length) {
         try {
-          await postJson("/api/detail-assets/release", { assetIds: [oldAsset.assetId], scope: "screen", groupId, screenId: String(screen) }, "旧单屏参考图释放失败");
+          await postJson("/api/detail-assets/release", { assetIds: oldAssets.map((asset) => asset.assetId).filter(Boolean), scope: "screen", groupId, screenId: String(screen) }, "旧单屏参考图释放失败");
         } catch (releaseError) {
           addEvent("单屏参考图", "新参考图已保存，但旧资产清理失败：" + (releaseError instanceof Error ? releaseError.message : String(releaseError)));
         }
@@ -818,7 +824,7 @@ export function useDetailState({
   function removeScreenReference(groupId, screen) {
     const group = detailGroupsRef.current.find((item) => item.id === groupId);
     const prompt = [...(group?.prompts || []), ...(group?.parkedPrompts || [])].find((item) => item.screen === screen);
-    const asset = prompt?.screenReference?.assetRefs?.[0];
+    const assets = prompt?.screenReference?.assetRefs || [];
     const baseText = prompt?.screenReference?.baseText ?? stripScreenReferenceGuidance(prompt?.text || "");
     const defaultOverrides = normalizeScreenReference().overrides;
     const nextGroups = detailGroupsRef.current.map((item) => item.id !== groupId ? item : ({
@@ -830,9 +836,10 @@ export function useDetailState({
     }));
     detailGroupsRef.current = nextGroups;
     setDetailGroups(nextGroups);
-    if (asset?.assetId) {
+    const assetIds = assets.map((asset) => asset.assetId).filter(Boolean);
+    if (assetIds.length) {
       void import("../../api/client.js").then(({ postJson }) => postJson("/api/detail-assets/release", {
-        assetIds: [asset.assetId], scope: "screen", groupId, screenId: String(screen)
+        assetIds, scope: "screen", groupId, screenId: String(screen)
       }, "单屏参考图释放失败")).catch((error) => addEvent("单屏参考图释放失败", error instanceof Error ? error.message : String(error)));
     }
   }
