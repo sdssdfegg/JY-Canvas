@@ -265,6 +265,22 @@ try {
     assert.match(state, /releaseDetailScreenReference\(groupId, deletingPrompt/);
     assert.match(groups, /parkedPrompts: \(source\.parkedPrompts/);
   });
+  await check("异常多图屏级数据显式阻止，不静默截断", async () => {
+    const state = await readFile("src/features/detail/detail-state.js", "utf8");
+    const helper = await readFile("src/features/upload/reference-upload.js", "utf8");
+    assert.match(state, /screenReference\?\.assetRefs\?\.length > 1/);
+    assert.match(helper, /screens\.length > 1/);
+    assert.match(helper, /单屏最多允许一张视觉参考图/);
+  });
+  await check("替换先完成新资产上传与状态绑定，再释放旧资产", async () => {
+    const state = await readFile("src/features/detail/detail-state.js", "utf8");
+    const start = state.indexOf("async function uploadScreenReference");
+    const end = state.indexOf("function removeScreenReference", start);
+    const block = state.slice(start, end);
+    assert.ok(block.indexOf("await postForm") < block.indexOf("setDetailGroups(nextGroups)"));
+    assert.ok(block.indexOf("setDetailGroups(nextGroups)") < block.indexOf("await postJson(\"/api/detail-assets/release\""));
+    assert.match(block, /catch \(error\)/);
+  });
   await check("自动详情 UI 有紧凑参考入口与七维设置弹窗，手动详情不显示", async () => {
     const ui = await readFile("src/features/detail/DetailView.jsx", "utf8");
     assert.match(ui, /detailScreenReferenceTrigger/);
