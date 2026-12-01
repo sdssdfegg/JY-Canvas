@@ -74,6 +74,7 @@ await probe("process_restart_persistence", async () => {
 if (process.platform === "win32") {
   await probe("windows_path_semantics", async () => {
     const winPath = path.win32.join(root, "nested folder", "sqlite probe.sqlite");
+    await mkdir(path.win32.dirname(winPath), { recursive: true });
     const db = new DatabaseSync(winPath);
     try {
       db.exec("CREATE TABLE win_path_probe (ok INTEGER NOT NULL)");
@@ -112,7 +113,12 @@ if (process.platform === "win32") {
     const corruptBytes = Buffer.from("THIS IS NOT A SQLITE DATABASE FILE");
     await writeFile(corruptPath, corruptBytes);
     let openError = null;
-    try { const db = new DatabaseSync(corruptPath); db.close(); } catch (error) { openError = error; }
+    let db;
+    try {
+      db = new DatabaseSync(corruptPath);
+      db.prepare("SELECT name FROM sqlite_master LIMIT 1").all();
+    } catch (error) { openError = error; }
+    finally { try { db?.close(); } catch {} }
     assert(openError, "Corrupt database unexpectedly opened without error");
     const after = await readFile(corruptPath);
     assert(after.equals(corruptBytes), "Corrupt database file was modified or removed");
