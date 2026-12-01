@@ -46,6 +46,7 @@ jobs:
           code=$?
           echo "npm ci exit code: $code"
           echo "npm ci exit code: **$code**" >> "$GITHUB_STEP_SUMMARY"
+          echo "NPM_CI_EXIT_CODE=$code" >> "$GITHUB_ENV"
           exit 0
 
       - name: Run isolated node:sqlite capability probe
@@ -56,6 +57,7 @@ jobs:
           $code = $LASTEXITCODE
           "SQLite probe exit code: $code" | Tee-Object -FilePath $log -Append
           "SQLite probe exit code: **$code**" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "SQLITE_PROBE_EXIT_CODE=$code" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($code -ne 0) { exit $code }
 
       - name: Windows project test
@@ -67,6 +69,7 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host "npm test exit code: $code"
           "npm test exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "NPM_TEST_EXIT_CODE=$code" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Windows project check
         if: always() && runner.os == 'Windows'
@@ -77,6 +80,7 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host "npm run check exit code: $code"
           "npm run check exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "NPM_CHECK_EXIT_CODE=$code" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Windows project build
         if: always() && runner.os == 'Windows'
@@ -87,6 +91,7 @@ jobs:
           $code = $LASTEXITCODE
           Write-Host "npm run build exit code: $code"
           "npm run build exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "NPM_BUILD_EXIT_CODE=$code" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Windows isolated SEA release build attempt
         if: always() && runner.os == 'Windows'
@@ -100,6 +105,7 @@ jobs:
             $code = $LASTEXITCODE
             Write-Host "Windows secure-win-release exit code: $code"
             "Windows secure-win-release exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "WIN_RELEASE_EXIT_CODE=$code" | Out-File -FilePath $env:GITHUB_ENV -Append
             if ($code -eq 0) {
               $exe = Get-ChildItem -LiteralPath $releaseDir -Filter "*.exe" -File | Select-Object -First 1
               if ($null -ne $exe) {
@@ -122,3 +128,29 @@ jobs:
           path: ${{ runner.temp }}/server-tx-sqlite-probe-*.log
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Final Windows validation gate
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $codes = [ordered]@{
+            "npm ci" = $env:NPM_CI_EXIT_CODE
+            "SQLite probe" = $env:SQLITE_PROBE_EXIT_CODE
+            "npm test" = $env:NPM_TEST_EXIT_CODE
+            "npm run check" = $env:NPM_CHECK_EXIT_CODE
+            "npm run build" = $env:NPM_BUILD_EXIT_CODE
+            "secure-win-release" = $env:WIN_RELEASE_EXIT_CODE
+          }
+          $failed = @()
+          foreach ($entry in $codes.GetEnumerator()) {
+            Write-Host "$($entry.Key) exit code: $($entry.Value)"
+            if ([string]$entry.Value -ne "0") {
+              $failed += "$($entry.Key)=$($entry.Value)"
+            }
+          }
+          if ($failed.Count -gt 0) {
+            Write-Host "WINDOWS_VALIDATION_GATE=FAIL"
+            $failed | ForEach-Object { Write-Host $_ }
+            exit 1
+          }
+          Write-Host "WINDOWS_VALIDATION_GATE=PASS"
