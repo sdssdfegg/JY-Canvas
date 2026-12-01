@@ -45,6 +45,7 @@ jobs:
           npm ci
           code=$?
           echo "npm ci exit code: $code"
+          echo "npm ci exit code: **$code**" >> "$GITHUB_STEP_SUMMARY"
           exit 0
 
       - name: Run isolated node:sqlite capability probe
@@ -58,7 +59,7 @@ jobs:
           if ($code -ne 0) { exit $code }
 
       - name: Windows project test
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         continue-on-error: true
         shell: pwsh
         run: |
@@ -67,7 +68,7 @@ jobs:
           "npm test exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Windows project check
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         continue-on-error: true
         shell: pwsh
         run: |
@@ -76,7 +77,7 @@ jobs:
           "npm run check exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Windows project build
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         continue-on-error: true
         shell: pwsh
         run: |
@@ -85,7 +86,7 @@ jobs:
           "npm run build exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Windows release build safety gate
-        if: runner.os == 'Windows'
+        if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
           @"
