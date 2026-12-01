@@ -520,10 +520,8 @@ export function useDetailState({
     form.set("model", detailRoute.model);
     form.set("channelId", detailRoute.channelId);
     form.set("dispatchMode", detailRoute.dispatchMode);
-    const effectivePrompt = screenReference?.assetRefs?.length
-      ? compileScreenReferencePrompt(screenReference.baseText ?? stripScreenReferenceGuidance(prompt.text), screenReference)
-      : prompt.text;
-    form.set("prompt", effectivePrompt);
+    // prompt.text 始终保存已编译、用户可见的有效提示词；展示、复制、冻结与发送共用同一文本。
+    form.set("prompt", prompt.text);
     form.set("imageSize", group.params.imageSize);
     form.set("aspectRatio", group.params.ratio);
     form.set("n", String(clampCount(count)));
@@ -546,7 +544,7 @@ export function useDetailState({
           ...serverItem,
           id: serverItem?.id || makeResultId(),
           image: serverItem?.image || entry,
-          prompt: effectivePrompt,
+          prompt: prompt.text,
           modelLabel: runModel.label,
           imageSize: group.params.imageSize,
           aspectRatio: group.params.ratio,
