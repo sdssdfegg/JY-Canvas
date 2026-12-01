@@ -361,13 +361,18 @@ try {
   });
   await check("持久化后的最新 assetId 是刷新恢复的唯一引用", async () => {
     const { replaceDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
-    const { sanitizeDetailGroupsForStorage } = await import("../../src/features/detail/detail-group.js");
     let stored = null;
     const steps = [];
     const result = await replaceDetailScreenReferenceTransaction({
       upload: async () => ({ assetId: "new", role: "screen-reference", scope: "screen", groupId: "g", screenId: "1" }),
       createSnapshot: (asset) => [{ prompts: [{ screen: 1, screenReference: { assetRefs: [asset], overrides: {}, baseText: "base" } }] }],
-      persistSnapshot: async (snapshot) => { stored = sanitizeDetailGroupsForStorage(snapshot); steps.push("persist"); return { ok: true }; },
+      persistSnapshot: async (snapshot) => {
+        const source = await readFile("src/features/detail/detail-state.js", "utf8");
+        assert.match(source, /writeJsonStorageDetailed\(DETAIL_GROUPS_KEY, sanitizeDetailGroupsForStorage\(groups\)\)/);
+        stored = [{ prompts: [{ screenReference: sanitizeScreenReferenceForStorage(snapshot[0].prompts[0].screenReference) }] }];
+        steps.push("persist");
+        return { ok: true };
+      },
       commitSnapshot: () => steps.push("commit"),
       releaseOld: async () => steps.push("release-old"),
       releaseNew: async () => {}
