@@ -1,0 +1,143 @@
+name: DETAIL-AUTO-D1-A Regression
+
+on:
+  push:
+    branches:
+      - feat/detail-auto-d1a-regression-guard
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: detail-auto-d1a-regression-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    name: Node 24 regression suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Record runtime versions
+        run: |
+          mkdir -p regression-logs
+          {
+            echo "Node.js: $(node --version)"
+            echo "npm: $(npm --version)"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Branch: ${GITHUB_REF_NAME}"
+          } | tee regression-logs/runtime.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: D1-A focused regression
+        id: focused
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          node --version > regression-logs/focused.log 2>&1
+          npm --version >> regression-logs/focused.log 2>&1
+          echo "START_UTC=$start" >> regression-logs/focused.log
+          node scripts/verify/detail-v2-engineering-chain-check.mjs 2>&1 | tee -a regression-logs/focused.log
+          code=${PIPESTATUS[0]}
+          end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "END_UTC=$end"
+            echo "EXIT_CODE=$code"
+          } >> regression-logs/focused.log
+          {
+            echo "### D1-A focused regression"
+            echo "- Command: `node scripts/verify/detail-v2-engineering-chain-check.mjs`"
+            echo "- Started: $start"
+            echo "- Finished: $end"
+            echo "- Exit code: $code"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Full npm test
+        id: npm_test
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          node --version > regression-logs/npm-test.log 2>&1
+          npm --version >> regression-logs/npm-test.log 2>&1
+          echo "START_UTC=$start" >> regression-logs/npm-test.log
+          npm test 2>&1 | tee -a regression-logs/npm-test.log
+          code=${PIPESTATUS[0]}
+          end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "END_UTC=$end"
+            echo "EXIT_CODE=$code"
+          } >> regression-logs/npm-test.log
+          {
+            echo "### npm test"
+            echo "- Command: `npm test`"
+            echo "- Started: $start"
+            echo "- Finished: $end"
+            echo "- Exit code: $code"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Full npm run check
+        id: npm_check
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          node --version > regression-logs/npm-check.log 2>&1
+          npm --version >> regression-logs/npm-check.log 2>&1
+          echo "START_UTC=$start" >> regression-logs/npm-check.log
+          npm run check 2>&1 | tee -a regression-logs/npm-check.log
+          code=${PIPESTATUS[0]}
+          end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "END_UTC=$end"
+            echo "EXIT_CODE=$code"
+          } >> regression-logs/npm-check.log
+          {
+            echo "### npm run check"
+            echo "- Command: `npm run check`"
+            echo "- Started: $start"
+            echo "- Finished: $end"
+            echo "- Exit code: $code"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: Upload complete command logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: detail-auto-d1a-regression-logs
+          path: regression-logs/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Enforce all three exit codes
+        if: always()
+        shell: bash
+        env:
+          FOCUSED: ${{ steps.focused.outcome }}
+          NPM_TEST: ${{ steps.npm_test.outcome }}
+          NPM_CHECK: ${{ steps.npm_check.outcome }}
+        run: |
+          echo "focused=$FOCUSED npm_test=$NPM_TEST npm_check=$NPM_CHECK" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$FOCUSED" != "success" || "$NPM_TEST" != "success" || "$NPM_CHECK" != "success" ]]; then
+            echo "One or more required commands failed; see logs/artifact." >&2
+            exit 1
+          fi
