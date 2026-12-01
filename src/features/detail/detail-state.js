@@ -804,7 +804,11 @@ export function useDetailState({
       detailGroupsRef.current = nextGroups;
       setDetailGroups(nextGroups);
       if (oldAsset?.assetId) {
-        await postJson("/api/detail-assets/release", { assetIds: [oldAsset.assetId], scope: "screen", groupId, screenId: String(screen) }, "旧单屏参考图释放失败");
+        try {
+          await postJson("/api/detail-assets/release", { assetIds: [oldAsset.assetId], scope: "screen", groupId, screenId: String(screen) }, "旧单屏参考图释放失败");
+        } catch (releaseError) {
+          addEvent("单屏参考图", "新参考图已保存，但旧资产清理失败：" + (releaseError instanceof Error ? releaseError.message : String(releaseError)));
+        }
       }
       addEvent("单屏参考图", "已上传并保存当前屏参考图");
       return true;
