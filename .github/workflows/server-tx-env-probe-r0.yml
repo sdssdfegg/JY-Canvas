@@ -1,0 +1,100 @@
+name: SERVER-TX-ENV-PROBE-R0
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - test/server-tx-r1a-env-probe
+
+permissions:
+  contents: read
+
+jobs:
+  node24-sqlite:
+    name: Node 24 SQLite probe (${ matrix.os })
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${ matrix.os }
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact probe branch
+        uses: actions/checkout@v4
+        with:
+          ref: test/server-tx-r1a-env-probe
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Record runtime versions and platform
+        shell: bash
+        run: |
+          node --version
+          npm --version
+          node -p '"process.platform=" + process.platform'
+          node -p '"process.arch=" + process.arch'
+
+      - name: Install locked project dependencies
+        shell: bash
+        continue-on-error: true
+        run: |
+          npm ci
+          echo "npm ci exit code: $?"
+
+      - name: Run isolated node:sqlite capability probe
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP "server-tx-sqlite-probe-$env:RUNNER_OS.log"
+          node scripts/probes/server-tx-env-probe.mjs 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          "SQLite probe exit code: $code" | Tee-Object -FilePath $log -Append
+          "SQLite probe exit code: **$code**" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if ($code -ne 0) { exit $code }
+
+      - name: Windows project test
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          npm test
+          $code = $LASTEXITCODE
+          "npm test exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Windows project check
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          npm run check
+          $code = $LASTEXITCODE
+          "npm run check exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Windows project build
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          npm run build
+          $code = $LASTEXITCODE
+          "npm run build exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Windows release build safety gate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          @"
+          Windows release build: BLOCKED / NOT EXECUTED.
+          Static inspection found that scripts/secure-win-release.mjs writes a release directory and diagnostic files, reads LOCALAPPDATA diagnostic logs, scans local service ports 8787-8797, performs external DNS/network diagnostics, and launches explorer.exe. These are side effects outside a strictly isolated build-only probe. No release invocation was attempted and no package was published or uploaded.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Upload probe logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-tx-env-probe-${ runner.os }
+          path: ${ runner.temp }}/server-tx-sqlite-probe-*.log
+          if-no-files-found: warn
+          retention-days: 7
