@@ -36,6 +36,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          mkdir -p artifacts
           node scripts/browser/detail-auto-d1c1-r2-e0-smoke.mjs 2>&1 | tee artifacts/browser-smoke-console.log
       - name: Upload browser evidence (reports, screenshots, server log)
         if: always()
