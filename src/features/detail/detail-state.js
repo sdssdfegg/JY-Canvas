@@ -865,14 +865,14 @@ export function useDetailState({
   function updateScreenPromptText(groupId, screen, value) {
     const group = detailGroupsRef.current.find((item) => item.id === groupId);
     const prompt = [...(group?.prompts || []), ...(group?.parkedPrompts || [])].find((item) => item.screen === screen);
-    if (!prompt?.screenReference?.assetRefs?.length) {
+    if (!prompt?.screenReference) {
       updateDetailPrompt(groupId, screen, { text: value });
       return;
     }
     const previous = normalizeScreenReference(prompt.screenReference);
     const baseText = stripScreenReferenceGuidance(value);
     const nextReference = { ...previous, baseText };
-    const text = compileScreenReferencePrompt(baseText, nextReference);
+    const text = previous.assetRefs.length ? compileScreenReferencePrompt(baseText, nextReference) : baseText;
     const nextGroups = detailGroupsRef.current.map((item) => item.id !== groupId ? item : ({
       ...item,
       prompts: (item.prompts || []).map((entry) => entry.screen === screen ? { ...entry, screenReference: nextReference, text } : entry),
