@@ -110,7 +110,10 @@ export function registerAssetsRoutes(app) {
 
   app.get("/api/detail-assets/:assetId", async (req, res) => {
     try {
-      const { asset, filePath } = await getDetailAssetRecord(req.params.assetId);
+      const { asset, filePath } = await getDetailAssetRecord(req.params.assetId, {
+        groupId: req.query?.groupId,
+        screenId: req.query?.screenId
+      });
       await streamLocalImageFile(req, res, filePath, {
         contentType: asset.mimeType,
         cacheControl: "private, max-age=31536000, immutable"
