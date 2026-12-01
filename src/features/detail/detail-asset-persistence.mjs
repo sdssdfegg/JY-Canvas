@@ -221,10 +221,9 @@ export function createDetailAssetActions(refContainer, state, options) {
           }));
           const prompts = await restoreScreenList(group.prompts);
           const parkedPrompts = await restoreScreenList(group.parkedPrompts);
-          const screenErrors = [...prompts, ...parkedPrompts].map((prompt) => prompt.screenReferenceRestoreError).filter(Boolean);
           return {
             id: group.id, productFiles: product.files, referenceFiles: reference.files, prompts, parkedPrompts,
-            assetRestoreError: product.error || reference.error || screenErrors[0] || ""
+            assetRestoreError: product.error || reference.error || ""
           };
         }));
         if (isCancelled()) return;
@@ -322,7 +321,7 @@ export function canGenerateDetailPrompt(group, state, prompt, addEvent, updateDe
     addEvent("一键详情", "素材正在恢复，请稍后再生成");
     return false;
   }
-  if (group?.assetRestoreError || (group?.kind === "manual" && state.error)) {
+  if (group?.assetRestoreError || prompt?.screenReferenceRestoreError || (group?.kind === "manual" && state.error)) {
     const message = "详情素材无法恢复，请重新上传缺失素材后再生成";
     updateDetailPrompt(group.id, prompt.screen, { status: "failed", error: message, generationMs: null });
     addEvent("一键详情", message);
