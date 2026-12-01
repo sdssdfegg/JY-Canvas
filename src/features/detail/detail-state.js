@@ -31,7 +31,8 @@ import {
   routingFields
 } from "../../shared/routing.js";
 import { saveHistoryResults } from "../storage/storage-store.js";
-import { createDetailAssetState, createDetailAssetActions, canCreateDetailPromptPlan, createDetailGroupAssetSnapshot, releaseEvictedDetailGroupAssets, canGenerateDetailPrompt, canGenerateDetailGroup, releaseDetailGroupAssets, MAX_DETAIL_FILES } from "./detail-asset-persistence.mjs";
+import { createDetailAssetState, createDetailAssetActions, canCreateDetailPromptPlan, createDetailGroupAssetSnapshot, releaseEvictedDetailGroupAssets, canGenerateDetailPrompt, canGenerateDetailGroup, releaseDetailGroupAssets, releaseDetailScreenReference, MAX_DETAIL_FILES } from "./detail-asset-persistence.mjs";
+import { normalizeScreenReference, compileScreenReferencePrompt, stripScreenReferenceGuidance } from "./detail-screen-reference.mjs";
 // V214 P0：可选详情内容板块（会话态，不持久化、不进 detailSettings / 预设 / 发布种子）。
 import { moveItemByDrop } from "../../shared/list-order.js";
 import { validateSectionItem, serializeSelectedSections } from "./detail-sections.js";
@@ -483,12 +484,23 @@ export function useDetailState({
     const selectedReferenceFiles = Array.isArray(prompt.referenceFileIndexes)
       ? prompt.referenceFileIndexes.map((fileIndex) => referenceFiles[fileIndex]).filter(Boolean)
       : referenceFiles.slice(0, 1);
-    const runFiles = [...selectedProductFiles, ...selectedReferenceFiles].slice(0, 6);
+    const screenReference = group.kind === "manual" ? null : normalizeScreenReference(prompt.screenReference);
+    const selectedScreenReferenceFiles = screenReference?.assetRefs?.length && prompt.screenReference?.file
+      ? [prompt.screenReference.file] : [];
+    const runFiles = [...selectedProductFiles, ...selectedReferenceFiles, ...selectedScreenReferenceFiles];
     const runReferenceMeta = [
       ...referenceMetaFromFiles(selectedProductFiles, "product"),
-      ...referenceMetaFromFiles(selectedReferenceFiles, "reference", selectedProductFiles.length)
-    ].slice(0, 6);
+      ...referenceMetaFromFiles(selectedReferenceFiles, "reference", selectedProductFiles.length),
+      ...referenceMetaFromFiles(selectedScreenReferenceFiles, "screen-reference", selectedProductFiles.length + selectedReferenceFiles.length)
+    ];
     const runModel = models.find((item) => item.value === group.params.model) || models[0];
+    const maxInputImages = modelCapabilities(group.params.model, config.routing || config).maxInputImages;
+    if (runFiles.length > maxInputImages) {
+      const message = `当前模型最多接收 ${maxInputImages} 张图片，本屏已选择 ${runFiles.length} 张（商品图、全局参考图、单屏参考图合计），请调整素材后再生成；系统未丢弃任何图片。`;
+      updateDetailPrompt(group.id, prompt.screen, { status: "failed", error: message, generationMs: null });
+      addEvent("一键详情", message);
+      return [];
+    }
     const started = performance.now();
     updateDetailPrompt(group.id, prompt.screen, { status: "running", error: "", generationMs: null });
 
@@ -508,7 +520,10 @@ export function useDetailState({
     form.set("model", detailRoute.model);
     form.set("channelId", detailRoute.channelId);
     form.set("dispatchMode", detailRoute.dispatchMode);
-    form.set("prompt", prompt.text);
+    const effectivePrompt = screenReference?.assetRefs?.length
+      ? compileScreenReferencePrompt(screenReference.baseText ?? stripScreenReferenceGuidance(prompt.text), screenReference)
+      : prompt.text;
+    form.set("prompt", effectivePrompt);
     form.set("imageSize", group.params.imageSize);
     form.set("aspectRatio", group.params.ratio);
     form.set("n", String(clampCount(count)));
@@ -531,7 +546,7 @@ export function useDetailState({
           ...serverItem,
           id: serverItem?.id || makeResultId(),
           image: serverItem?.image || entry,
-          prompt: prompt.text,
+          prompt: effectivePrompt,
           modelLabel: runModel.label,
           imageSize: group.params.imageSize,
           aspectRatio: group.params.ratio,
@@ -743,6 +758,9 @@ export function useDetailState({
   // 防止已删除屏的异步结果/预览残留（图片资产本身不物理删除，遵循现有数据管理方式）。
   function removeDetailScreen(groupId, screen) {
     // 用户明确点 X = 永久删除：retire 稳定 ID、从活动与暂存列表都移除（与数量缩减的暂存语义严格区分）。
+    const deletingGroup = detailGroupsRef.current.find((group) => group.id === groupId);
+    const deletingPrompt = [...(deletingGroup?.prompts || []), ...(deletingGroup?.parkedPrompts || [])].find((prompt) => prompt.screen === screen);
+    releaseDetailScreenReference(groupId, deletingPrompt, addEvent);
     detailGroupsRef.current = pruneDeletedScreen(detailGroupsRef.current, groupId, screen);
     setDetailGroups(detailGroupsRef.current);
     setDetailInfoSelection((current) => (
@@ -755,6 +773,108 @@ export function useDetailState({
   }
 
   // V215 P1：分组重命名（双击组名进入内联编辑，由 DetailView 调用）。name 为空不写。
+  async function uploadScreenReference(groupId, screen, file) {
+    if (!file || !String(file.type || "").startsWith("image/")) {
+      addEvent("单屏参考图", "请选择有效图片文件");
+      return false;
+    }
+    const currentGroup = detailGroupsRef.current.find((group) => group.id === groupId);
+    const currentPrompt = [...(currentGroup?.prompts || []), ...(currentGroup?.parkedPrompts || [])].find((item) => item.screen === screen);
+    if (!currentGroup || !currentPrompt || currentGroup.kind === "manual") return false;
+    const oldAsset = currentPrompt.screenReference?.assetRefs?.[0];
+    try {
+      const form = new FormData();
+      form.set("role", "screen-reference");
+      form.set("scope", "screen");
+      form.set("groupId", groupId);
+      form.set("screenId", String(screen));
+      form.append("file", file, file.name || "screen-reference");
+      const { postForm, postJson } = await import("../../api/client.js");
+      const payload = await postForm("/api/detail-assets", form, "单屏参考图上传失败");
+      if (!Array.isArray(payload.assets) || payload.assets.length !== 1) throw new Error("单屏参考图资产返回数量不匹配");
+      const asset = payload.assets[0];
+      const previous = normalizeScreenReference(currentPrompt.screenReference);
+      const baseText = previous.baseText ?? stripScreenReferenceGuidance(currentPrompt.text);
+      const nextReference = { ...previous, assetRefs: [asset], baseText, file };
+      const nextGroups = detailGroupsRef.current.map((group) => group.id !== groupId ? group : ({
+        ...group,
+        prompts: (group.prompts || []).map((item) => item.screen === screen
+          ? { ...item, screenReference: nextReference, text: compileScreenReferencePrompt(baseText, nextReference) } : item),
+        parkedPrompts: (group.parkedPrompts || []).map((item) => item.screen === screen
+          ? { ...item, screenReference: nextReference, text: compileScreenReferencePrompt(baseText, nextReference) } : item)
+      }));
+      detailGroupsRef.current = nextGroups;
+      setDetailGroups(nextGroups);
+      if (oldAsset?.assetId) {
+        await postJson("/api/detail-assets/release", { assetIds: [oldAsset.assetId], scope: "screen", groupId, screenId: String(screen) }, "旧单屏参考图释放失败");
+      }
+      addEvent("单屏参考图", "已上传并保存当前屏参考图");
+      return true;
+    } catch (error) {
+      addEvent("单屏参考图上传失败", error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
+
+  function removeScreenReference(groupId, screen) {
+    const group = detailGroupsRef.current.find((item) => item.id === groupId);
+    const prompt = [...(group?.prompts || []), ...(group?.parkedPrompts || [])].find((item) => item.screen === screen);
+    const asset = prompt?.screenReference?.assetRefs?.[0];
+    const baseText = prompt?.screenReference?.baseText ?? stripScreenReferenceGuidance(prompt?.text || "");
+    const nextGroups = detailGroupsRef.current.map((item) => item.id !== groupId ? item : ({
+      ...item,
+      prompts: (item.prompts || []).map((entry) => entry.screen === screen
+        ? { ...entry, screenReference: { assetRefs: [], overrides: normalizeScreenReference(entry.screenReference).overrides, baseText }, text: baseText } : entry),
+      parkedPrompts: (item.parkedPrompts || []).map((entry) => entry.screen === screen
+        ? { ...entry, screenReference: { assetRefs: [], overrides: normalizeScreenReference(entry.screenReference).overrides, baseText }, text: baseText } : entry)
+    }));
+    detailGroupsRef.current = nextGroups;
+    setDetailGroups(nextGroups);
+    if (asset?.assetId) {
+      void import("../../api/client.js").then(({ postJson }) => postJson("/api/detail-assets/release", {
+        assetIds: [asset.assetId], scope: "screen", groupId, screenId: String(screen)
+      }, "单屏参考图释放失败")).catch((error) => addEvent("单屏参考图释放失败", error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  function updateScreenReference(groupId, screen, overrides) {
+    const group = detailGroupsRef.current.find((item) => item.id === groupId);
+    const prompt = [...(group?.prompts || []), ...(group?.parkedPrompts || [])].find((item) => item.screen === screen);
+    if (!group || !prompt) return;
+    const previous = normalizeScreenReference(prompt.screenReference);
+    const baseText = previous.baseText ?? stripScreenReferenceGuidance(prompt.text);
+    const nextReference = { ...previous, overrides, baseText };
+    const nextGroups = detailGroupsRef.current.map((item) => item.id !== groupId ? item : ({
+      ...item,
+      prompts: (item.prompts || []).map((entry) => entry.screen === screen
+        ? { ...entry, screenReference: nextReference, text: compileScreenReferencePrompt(baseText, nextReference) } : entry),
+      parkedPrompts: (item.parkedPrompts || []).map((entry) => entry.screen === screen
+        ? { ...entry, screenReference: nextReference, text: compileScreenReferencePrompt(baseText, nextReference) } : entry)
+    }));
+    detailGroupsRef.current = nextGroups;
+    setDetailGroups(nextGroups);
+  }
+
+  function updateScreenPromptText(groupId, screen, value) {
+    const group = detailGroupsRef.current.find((item) => item.id === groupId);
+    const prompt = [...(group?.prompts || []), ...(group?.parkedPrompts || [])].find((item) => item.screen === screen);
+    if (!prompt?.screenReference?.assetRefs?.length) {
+      updateDetailPrompt(groupId, screen, { text: value });
+      return;
+    }
+    const previous = normalizeScreenReference(prompt.screenReference);
+    const baseText = stripScreenReferenceGuidance(value);
+    const nextReference = { ...previous, baseText };
+    const text = compileScreenReferencePrompt(baseText, nextReference);
+    const nextGroups = detailGroupsRef.current.map((item) => item.id !== groupId ? item : ({
+      ...item,
+      prompts: (item.prompts || []).map((entry) => entry.screen === screen ? { ...entry, screenReference: nextReference, text } : entry),
+      parkedPrompts: (item.parkedPrompts || []).map((entry) => entry.screen === screen ? { ...entry, screenReference: nextReference, text } : entry)
+    }));
+    detailGroupsRef.current = nextGroups;
+    setDetailGroups(nextGroups);
+  }
+
   function renameDetailGroup(groupId, name) {
     const trimmed = (name || "").trim();
     if (!trimmed) return;
@@ -852,6 +972,10 @@ export function useDetailState({
     moveStitchDrag,
     endStitchDrag,
     updateDetailPrompt,
+    uploadScreenReference,
+    removeScreenReference,
+    updateScreenReference,
+    updateScreenPromptText,
     toggleDetailPromptAndSync: toggleAndSync,
     ensureManualGroupAndAddScreen,
     removeDetailScreen,
