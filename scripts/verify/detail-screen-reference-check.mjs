@@ -503,10 +503,10 @@ try {
 
 
   await check("单屏参考图恢复失败时单屏生成被阻止且不会发送模型请求", async () => {
-    const { canGenerateDetailPrompt } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const { canGenerateDetailPromptWithScreenReference } = await import("../../src/features/detail/detail-asset-persistence.mjs");
     const updates = [];
     const events = [];
-    assert.throws(() => canGenerateDetailPrompt(
+    assert.throws(() => canGenerateDetailPromptWithScreenReference(
       { id: "g", kind: "ai" }, { restored: true },
       { screen: 1, screenReferenceRestoreError: "missing" },
       (...args) => events.push(args),
@@ -516,13 +516,13 @@ try {
     assert.equal(updates[0].status, "failed");
     assert.equal(events.length, 1);
     const state = await readFile("src/features/detail/detail-state.js", "utf8");
-    assert.match(state, /canGenerateDetailPrompt\(group, detailAssetState, prompt, addEvent, updateDetailPrompt, true\)/);
-    assert.ok(state.indexOf("canGenerateDetailPrompt(group, detailAssetState, prompt, addEvent, updateDetailPrompt, true)") < state.indexOf("const payload = await generateImages(form)"));
+    assert.match(state, /canGenerateDetailPromptWithScreenReference\(group, detailAssetState, prompt, addEvent, updateDetailPrompt\)/);
+    assert.ok(state.indexOf("canGenerateDetailPromptWithScreenReference(group, detailAssetState, prompt, addEvent, updateDetailPrompt)") < state.indexOf("const payload = await generateImages(form)"));
   });
   await check("屏级 assetId 存在但 File 缺失时阻止模型请求", async () => {
-    const { canGenerateDetailPrompt } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const { canGenerateDetailPromptWithScreenReference } = await import("../../src/features/detail/detail-asset-persistence.mjs");
     const updates = [];
-    assert.throws(() => canGenerateDetailPrompt(
+    assert.throws(() => canGenerateDetailPromptWithScreenReference(
       { id: "g", kind: "ai" }, { restored: true },
       { screen: 2, screenReference: { assetRefs: [{ assetId: "a" }] } },
       () => {},

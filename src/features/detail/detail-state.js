@@ -31,7 +31,7 @@ import {
   routingFields
 } from "../../shared/routing.js";
 import { saveHistoryResults } from "../storage/storage-store.js";
-import { createDetailAssetState, createDetailAssetActions, canCreateDetailPromptPlan, createDetailGroupAssetSnapshot, releaseEvictedDetailGroupAssets, canGenerateDetailPrompt, canGenerateDetailGroup, releaseDetailGroupAssets, releaseDetailScreenReference, replaceDetailScreenReferenceTransaction, removeDetailScreenReferenceTransaction, summarizeDetailBatchSettled, MAX_DETAIL_FILES } from "./detail-asset-persistence.mjs";
+import { createDetailAssetState, createDetailAssetActions, canCreateDetailPromptPlan, createDetailGroupAssetSnapshot, releaseEvictedDetailGroupAssets, canGenerateDetailPromptWithScreenReference, canGenerateDetailGroup, releaseDetailGroupAssets, releaseDetailScreenReference, replaceDetailScreenReferenceTransaction, removeDetailScreenReferenceTransaction, summarizeDetailBatchSettled, MAX_DETAIL_FILES } from "./detail-asset-persistence.mjs";
 import { normalizeScreenReference, compileScreenReferencePrompt, stripScreenReferenceGuidance } from "./detail-screen-reference.mjs";
 // V214 P0：可选详情内容板块（会话态，不持久化、不进 detailSettings / 预设 / 发布种子）。
 import { moveItemByDrop } from "../../shared/list-order.js";
@@ -474,7 +474,7 @@ export function useDetailState({
   }
 
   async function generateDetailPrompt(group, prompt, index = 0, count = 1) {
-    if (!canGenerateDetailPrompt(group, detailAssetState, prompt, addEvent, updateDetailPrompt, true)) return [];
+    if (!canGenerateDetailPromptWithScreenReference(group, detailAssetState, prompt, addEvent, updateDetailPrompt)) return [];
     if (prompt?.shouldGenerate === false || prompt?.isEmptyScreen) {
       addEvent("一键详情", `第${prompt?.screen ?? "?"}屏无独立内容，已跳过生成`);
       return;
