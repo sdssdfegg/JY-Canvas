@@ -392,3 +392,15 @@ export async function removeDetailScreenReferenceTransaction({
   try { await releaseOld(); } catch (error) { releaseError = error; }
   return { ok: true, nextSnapshot, releaseError };
 }
+
+
+/** Summarize independent per-screen outcomes without treating resolved [] as success. */
+export function summarizeDetailBatchSettled(settled = []) {
+  const failed = settled.filter((item) => item?.status === "rejected").length;
+  const succeeded = settled.length - failed;
+  return {
+    failed,
+    succeeded,
+    groupStatus: failed === 0 ? "success" : failed === settled.length ? "failed" : "partial"
+  };
+}

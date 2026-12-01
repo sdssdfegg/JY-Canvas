@@ -31,7 +31,7 @@ import {
   routingFields
 } from "../../shared/routing.js";
 import { saveHistoryResults } from "../storage/storage-store.js";
-import { createDetailAssetState, createDetailAssetActions, canCreateDetailPromptPlan, createDetailGroupAssetSnapshot, releaseEvictedDetailGroupAssets, canGenerateDetailPrompt, canGenerateDetailGroup, releaseDetailGroupAssets, releaseDetailScreenReference, replaceDetailScreenReferenceTransaction, removeDetailScreenReferenceTransaction, MAX_DETAIL_FILES } from "./detail-asset-persistence.mjs";
+import { createDetailAssetState, createDetailAssetActions, canCreateDetailPromptPlan, createDetailGroupAssetSnapshot, releaseEvictedDetailGroupAssets, canGenerateDetailPrompt, canGenerateDetailGroup, releaseDetailGroupAssets, releaseDetailScreenReference, replaceDetailScreenReferenceTransaction, removeDetailScreenReferenceTransaction, summarizeDetailBatchSettled, MAX_DETAIL_FILES } from "./detail-asset-persistence.mjs";
 import { normalizeScreenReference, compileScreenReferencePrompt, stripScreenReferenceGuidance } from "./detail-screen-reference.mjs";
 // V214 P0：可选详情内容板块（会话态，不持久化、不进 detailSettings / 预设 / 发布种子）。
 import { moveItemByDrop } from "../../shared/list-order.js";
@@ -665,7 +665,8 @@ export function useDetailState({
       const settled = await Promise.allSettled(
         enabledPrompts.map((prompt, index) => generateDetailPrompt(group, prompt, index))
       );
-      const failed = settled.filter((item) => item.status === "rejected").length;
+      const batchSummary = summarizeDetailBatchSettled(settled);
+      const failed = batchSummary.failed;
       const hasAuthFailure = settled.some((item) => (
         item.status === "rejected" && isAuthErrorMessage(item.reason instanceof Error ? item.reason.message : String(item.reason))
       ));
@@ -675,7 +676,7 @@ export function useDetailState({
         addEvent("一键详情", "有分屏返回 API Key 无效，请检查 KEY");
       }
       setDetailGroups((current) => current.map((item) => (
-        item.id === groupId ? { ...item, status: failed === enabledPrompts.length ? "failed" : failed ? "partial" : "success" } : item
+        item.id === groupId ? { ...item, status: batchSummary.groupStatus } : item
       )));
       setDetailStatus(failed ? "failed" : "ready");
       addEvent("一键详情", failed ? `完成，${failed} 屏失败` : "全部屏幕生成完成");

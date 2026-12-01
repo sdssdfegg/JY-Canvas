@@ -133,7 +133,7 @@ try {
   });
   await check("刷新恢复 helper 使用屏级身份查询并重建 File", async () => {
     const nativeFetch = globalThis.fetch;
-    globalThis.window = { setTimeout, clearTimeout };
+    globalThis.window = { setTimeout, clearTimeout, addEventListener: () => {} };
     globalThis.fetch = (input, options) => nativeFetch(new URL(String(input), base), options);
     try {
       const { restoreDetailAssetFile } = await import("../../src/features/detail/detail-asset-persistence.mjs");
@@ -493,6 +493,57 @@ try {
     } finally {
       globalThis.fetch = nativeFetch;
     }
+  });
+
+
+  await check("单屏参考图恢复失败时单屏生成被阻止且不会发送模型请求", async () => {
+    const state = await readFile("src/features/detail/detail-state.js", "utf8");
+    const start = state.indexOf("async function generateDetailPrompt");
+    const end = state.indexOf("async function generateDetailGroup", start);
+    const block = state.slice(start, end);
+    assert.match(block, /prompt\?\.screenReferenceRestoreError/);
+    assert.match(block, /status: "failed"/);
+    assert.match(block, /throw new Error\("详情素材无法恢复，请重新上传缺失素材后再生成"\)/);
+    assert.ok(block.indexOf("throw new Error(message)") < block.indexOf("const payload = await generateImages(form)"));
+  });
+  await check("批量一屏失败时按失败屏数统计为 partial，其他屏继续完成", async () => {
+    const { summarizeDetailBatchSettled } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const settled = await Promise.allSettled([
+      Promise.reject(new Error("screen reference restore failed")),
+      Promise.resolve(["image-2"]),
+      Promise.resolve(["image-3"])
+    ]);
+    const summary = summarizeDetailBatchSettled(settled);
+    assert.equal(summary.failed, 1);
+    assert.equal(summary.succeeded, 2);
+    assert.equal(summary.groupStatus, "partial");
+  });
+  await check("全部屏失败时分组状态必须为 failed，不能显示 success", async () => {
+    const { summarizeDetailBatchSettled } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const summary = summarizeDetailBatchSettled(await Promise.allSettled([
+      Promise.reject(new Error("missing reference A")),
+      Promise.reject(new Error("missing reference B"))
+    ]));
+    assert.equal(summary.failed, 2);
+    assert.equal(summary.succeeded, 0);
+    assert.equal(summary.groupStatus, "failed");
+    assert.notEqual(summary.groupStatus, "success");
+  });
+  await check("所有屏正常完成时分组状态仍为 success", async () => {
+    const { summarizeDetailBatchSettled } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const summary = summarizeDetailBatchSettled(await Promise.allSettled([Promise.resolve([1]), Promise.resolve([2])]));
+    assert.deepEqual(summary, { failed: 0, succeeded: 2, groupStatus: "success" });
+  });
+  await check("删除屏幕与分组均先提交持久化快照再释放资产", async () => {
+    const state = await readFile("src/features/detail/detail-state.js", "utf8");
+    const groupStart = state.indexOf("async function deleteDetailGroup");
+    const groupEnd = state.indexOf("function ensureManualGroupAndAddScreen", groupStart);
+    const groupBlock = state.slice(groupStart, groupEnd);
+    assert.ok(groupBlock.indexOf("commitDetailGroupsSnapshot(nextGroups)") < groupBlock.indexOf("await releaseDetailGroupAssets"));
+    const screenStart = state.indexOf("async function removeDetailScreen");
+    const screenEnd = state.indexOf("async function uploadScreenReference", screenStart);
+    const screenBlock = state.slice(screenStart, screenEnd);
+    assert.ok(screenBlock.indexOf("commitDetailGroupsSnapshot(nextGroups)") < screenBlock.indexOf("await releaseDetailScreenReference"));
   });
 
   console.log(JSON.stringify({ ok: true, total: passed, passed, failed: 0 }, null, 2));
