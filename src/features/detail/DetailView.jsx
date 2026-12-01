@@ -89,7 +89,6 @@ export function DetailView({
     endDetailScreenDrag,
     removeDetailScreen,
     toggleDetailPromptAndSync,
-    updateDetailPrompt,
     uploadScreenReference,
     removeScreenReference,
     updateScreenReference,
