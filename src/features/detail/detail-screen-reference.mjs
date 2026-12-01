@@ -18,7 +18,8 @@ export function normalizeScreenReference(value = {}) {
     overrides: Object.fromEntries(SCREEN_REFERENCE_DIMENSIONS.map(({ key }) => [
       key, Object.prototype.hasOwnProperty.call(supplied, key) ? supplied[key] === true : DEFAULT_SCREEN_REFERENCE_OVERRIDES[key]
     ])),
-    ...(typeof source.baseText === "string" ? { baseText: source.baseText } : {})
+    ...(typeof source.baseText === "string" ? { baseText: source.baseText } : {}),
+    ...(source.file ? { file: source.file } : {})
   };
 }
 export function sanitizeScreenReferenceForStorage(value) {
