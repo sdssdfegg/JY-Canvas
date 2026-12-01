@@ -14,7 +14,7 @@ export function normalizeScreenReference(value = {}) {
   const source = value && typeof value === "object" ? value : {};
   const supplied = source.overrides && typeof source.overrides === "object" ? source.overrides : {};
   return {
-    assetRefs: (Array.isArray(source.assetRefs) ? source.assetRefs : []).filter((asset) => asset?.assetId).slice(0, 1),
+    assetRefs: (Array.isArray(source.assetRefs) ? source.assetRefs : []).filter((asset) => asset?.assetId),
     overrides: Object.fromEntries(SCREEN_REFERENCE_DIMENSIONS.map(({ key }) => [
       key, Object.prototype.hasOwnProperty.call(supplied, key) ? supplied[key] === true : DEFAULT_SCREEN_REFERENCE_OVERRIDES[key]
     ])),
