@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feat/detail-auto-d1c-screen-reference
+      - fix/detail-auto-d1c1-atomicity-verification
   workflow_dispatch:
 permissions:
   contents: read

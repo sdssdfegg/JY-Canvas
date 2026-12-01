@@ -285,38 +285,39 @@ export function createDetailGroupAssetSnapshot(group, productFiles, referenceFil
   };
 }
 
-export function releaseEvictedDetailGroupAssets(previousGroups, nextGroups, addEvent) {
+export async function releaseEvictedDetailGroupAssets(previousGroups, nextGroups, addEvent) {
   const retainedIds = new Set(nextGroups.map((group) => group.id));
-  previousGroups.filter((group) => !retainedIds.has(group.id)).forEach((group) => {
-    releaseDetailGroupAssets(group, addEvent);
-  });
+  await Promise.all(previousGroups.filter((group) => !retainedIds.has(group.id)).map((group) => releaseDetailGroupAssets(group, addEvent)));
 }
 
-export function releaseDetailGroupAssets(group, addEvent) {
+export async function releaseDetailGroupAssets(group, addEvent) {
+  if (!group) return;
   const ids = [
     ...(group?.assetRefs?.product || []),
     ...(group?.assetRefs?.reference || [])
   ].map((asset) => asset.assetId).filter(Boolean);
-  if (ids.length) {
-    void releaseAssets(ids, { scope: "group", groupId: group.id }).catch((error) => {
-      addEvent("素材清理失败", error instanceof Error ? error.message : String(error));
-    });
-  }
+  const tasks = [];
+  if (ids.length) tasks.push(releaseAssets(ids, { scope: "group", groupId: group.id }).catch((error) => {
+    addEvent("素材清理失败", error instanceof Error ? error.message : String(error));
+  }));
   for (const prompt of [...(group?.prompts || []), ...(group?.parkedPrompts || [])]) {
     const assetIds = (prompt?.screenReference?.assetRefs || []).map((asset) => asset.assetId).filter(Boolean);
     if (!assetIds.length) continue;
-    void releaseAssets(assetIds, { scope: "screen", groupId: group.id, screenId: prompt.screen }).catch((error) => {
+    tasks.push(releaseAssets(assetIds, { scope: "screen", groupId: group.id, screenId: prompt.screen }).catch((error) => {
       addEvent("单屏参考图清理失败", error instanceof Error ? error.message : String(error));
-    });
+    }));
   }
+  await Promise.all(tasks);
 }
 
-export function releaseDetailScreenReference(groupId, prompt, addEvent) {
+export async function releaseDetailScreenReference(groupId, prompt, addEvent) {
   const assetIds = (prompt?.screenReference?.assetRefs || []).map((asset) => asset.assetId).filter(Boolean);
   if (!assetIds.length) return;
-  void releaseAssets(assetIds, { scope: "screen", groupId, screenId: prompt.screen }).catch((error) => {
+  try {
+    await releaseAssets(assetIds, { scope: "screen", groupId, screenId: prompt.screen });
+  } catch (error) {
     addEvent("单屏参考图清理失败", error instanceof Error ? error.message : String(error));
-  });
+  }
 }
 
 export function canGenerateDetailPrompt(group, state, prompt, addEvent, updateDetailPrompt) {
@@ -343,4 +344,51 @@ export function canGenerateDetailGroup(group, state, addEvent) {
     return false;
   }
   return true;
+}
+
+
+/** Durable-before-visible replacement transaction for one screen reference. */
+export async function replaceDetailScreenReferenceTransaction({
+  upload, createSnapshot, persistSnapshot, commitSnapshot, releaseOld, releaseNew
+}) {
+  let asset;
+  try { asset = await upload(); }
+  catch (error) { return { ok: false, stage: "upload", error }; }
+  if (!asset?.assetId) return { ok: false, stage: "upload", error: new Error("单屏参考图资产 ID 缺失") };
+  let nextSnapshot;
+  try { nextSnapshot = createSnapshot(asset); }
+  catch (error) {
+    let cleanupError = null;
+    try { await releaseNew(asset); } catch (cleanup) { cleanupError = cleanup; }
+    return { ok: false, stage: "snapshot", error, cleanupError };
+  }
+  let persisted;
+  try { persisted = await persistSnapshot(nextSnapshot); }
+  catch (error) { persisted = { ok: false, error }; }
+  if (!(persisted === true || persisted?.ok === true)) {
+    let cleanupError = null;
+    try { await releaseNew(asset); } catch (cleanup) { cleanupError = cleanup; }
+    return { ok: false, stage: "persist", error: persisted?.error || new Error("详情分组本地持久化失败"), cleanupError };
+  }
+  // Once local storage points at the new asset, never release it as rollback.
+  commitSnapshot(nextSnapshot);
+  let releaseError = null;
+  try { await releaseOld(); } catch (error) { releaseError = error; }
+  return { ok: true, asset, nextSnapshot, releaseError };
+}
+
+/** Persist a screen-reference removal before publishing it or releasing old bytes. */
+export async function removeDetailScreenReferenceTransaction({
+  nextSnapshot, persistSnapshot, commitSnapshot, releaseOld
+}) {
+  let persisted;
+  try { persisted = await persistSnapshot(nextSnapshot); }
+  catch (error) { persisted = { ok: false, error }; }
+  if (!(persisted === true || persisted?.ok === true)) {
+    return { ok: false, stage: "persist", error: persisted?.error || new Error("详情分组本地持久化失败") };
+  }
+  commitSnapshot(nextSnapshot);
+  let releaseError = null;
+  try { await releaseOld(); } catch (error) { releaseError = error; }
+  return { ok: true, nextSnapshot, releaseError };
 }

@@ -19,13 +19,31 @@ const check = async (name, task) => {
   console.log("PASS " + name);
 };
 try {
+  process.env.JINGYIN_BILLING_GATEWAY_ENABLED = "false";
   const { default: express } = await import("express");
   const { registerAssetsRoutes } = await import("../../server/routes/assets.routes.js");
+  const { registerImagesRoutes } = await import("../../server/routes/images.routes.js");
   const { readDetailAsset, getDetailAssetRecord, releaseDetailAssets } = await import("../../server/core/detail-assets.js");
   const { imageForwardUpload, IMAGE_UPLOAD_PARSE_CEILING } = await import("../../server/core/uploads.js");
   const app = express();
   app.use(express.json({ limit: "2mb" }));
   registerAssetsRoutes(app);
+  let realImageRouteObservation = null;
+  const originalPost = app.post.bind(app);
+  app.post = (routePath, ...handlers) => {
+    if (routePath === "/api/images" && handlers.length > 1) {
+      const finalHandler = handlers.pop();
+      handlers.push((req, _res, next) => {
+        realImageRouteObservation = {
+          files: (req.files || []).map((file) => ({ name: file.originalname, size: file.size, mimeType: file.mimetype })),
+          referenceMeta: JSON.parse(String(req.body?.referenceMeta || "[]"))
+        };
+        next();
+      }, finalHandler);
+    }
+    return originalPost(routePath, ...handlers);
+  };
+  registerImagesRoutes(app);
   app.post("/test-image-forward", imageForwardUpload.array("image", IMAGE_UPLOAD_PARSE_CEILING), (req, res) => {
     res.json({
       files: (req.files || []).map((file) => ({ name: file.originalname, size: file.size, mimeType: file.mimetype })),
@@ -272,14 +290,19 @@ try {
     assert.match(helper, /screens\.length > 1/);
     assert.match(helper, /单屏最多允许一张视觉参考图/);
   });
-  await check("替换先完成新资产上传与状态绑定，再释放旧资产", async () => {
-    const state = await readFile("src/features/detail/detail-state.js", "utf8");
-    const start = state.indexOf("async function uploadScreenReference");
-    const end = state.indexOf("function removeScreenReference", start);
-    const block = state.slice(start, end);
-    assert.ok(block.indexOf("await postForm") < block.indexOf("setDetailGroups(nextGroups)"));
-    assert.ok(block.indexOf("setDetailGroups(nextGroups)") < block.indexOf("await postJson(\"/api/detail-assets/release\""));
-    assert.match(block, /catch \(error\)/);
+  await check("替换事务严格执行上传→持久化→状态提交→旧资产释放", async () => {
+    const { replaceDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const steps = [];
+    const result = await replaceDetailScreenReferenceTransaction({
+      upload: async () => { steps.push("upload"); return { assetId: "new" }; },
+      createSnapshot: (asset) => { steps.push("snapshot"); return [{ screenReference: { assetRefs: [asset] } }]; },
+      persistSnapshot: async () => { steps.push("persist"); return { ok: true }; },
+      commitSnapshot: () => steps.push("commit"),
+      releaseOld: async () => steps.push("release-old"),
+      releaseNew: async () => steps.push("release-new")
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(steps, ["upload", "snapshot", "persist", "commit", "release-old"]);
   });
   await check("自动详情 UI 有紧凑参考入口与七维设置弹窗，手动详情不显示", async () => {
     const ui = await readFile("src/features/detail/DetailView.jsx", "utf8");
@@ -296,6 +319,182 @@ try {
     assert.match(state, /form\.set\("prompt", prompt\.text\)/);
     assert.match(state, /prompt: prompt\.text/);
   });
+
+  await check("替换上传失败时旧资产仍存在且 UI 状态不提交", async () => {
+    const { replaceDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const current = [{ screenReference: { assetRefs: [{ assetId: "old" }] } }];
+    let committed = false, releasedOld = false;
+    const result = await replaceDetailScreenReferenceTransaction({
+      upload: async () => { throw new Error("upload failed"); },
+      createSnapshot: () => [],
+      persistSnapshot: async () => ({ ok: true }),
+      commitSnapshot: () => { committed = true; },
+      releaseOld: async () => { releasedOld = true; },
+      releaseNew: async () => {}
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.stage, "upload");
+    assert.equal(current[0].screenReference.assetRefs[0].assetId, "old");
+    assert.equal(committed, false);
+    assert.equal(releasedOld, false);
+  });
+  await check("新资产上传成功但 localStorage 写入失败时保留旧资产并清理新资产", async () => {
+    const { replaceDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const current = [{ screenReference: { assetRefs: [{ assetId: "old" }] } }];
+    const releasedNew = [];
+    let committed = false, releasedOld = false;
+    const result = await replaceDetailScreenReferenceTransaction({
+      upload: async () => ({ assetId: "new" }),
+      createSnapshot: (asset) => [{ screenReference: { assetRefs: [asset] } }],
+      persistSnapshot: async () => ({ ok: false, error: new Error("quota") }),
+      commitSnapshot: () => { committed = true; },
+      releaseOld: async () => { releasedOld = true; },
+      releaseNew: async (asset) => releasedNew.push(asset.assetId)
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.stage, "persist");
+    assert.equal(current[0].screenReference.assetRefs[0].assetId, "old");
+    assert.deepEqual(releasedNew, ["new"]);
+    assert.equal(committed, false);
+    assert.equal(releasedOld, false);
+  });
+  await check("持久化后的最新 assetId 是刷新恢复的唯一引用", async () => {
+    const { replaceDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const { sanitizeDetailGroupsForStorage } = await import("../../src/features/detail/detail-group.js");
+    let stored = null;
+    const steps = [];
+    const result = await replaceDetailScreenReferenceTransaction({
+      upload: async () => ({ assetId: "new", role: "screen-reference", scope: "screen", groupId: "g", screenId: "1" }),
+      createSnapshot: (asset) => [{ prompts: [{ screen: 1, screenReference: { assetRefs: [asset], overrides: {}, baseText: "base" } }] }],
+      persistSnapshot: async (snapshot) => { stored = sanitizeDetailGroupsForStorage(snapshot); steps.push("persist"); return { ok: true }; },
+      commitSnapshot: () => steps.push("commit"),
+      releaseOld: async () => steps.push("release-old"),
+      releaseNew: async () => {}
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(steps, ["persist", "commit", "release-old"]);
+    assert.equal(stored[0].prompts[0].screenReference.assetRefs[0].assetId, "new");
+  });
+  await check("删除单屏参考图持久化失败不会释放旧资产或清除旧状态", async () => {
+    const { removeDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const current = [{ prompts: [{ screenReference: { assetRefs: [{ assetId: "old" }] } }] }];
+    let committed = false, released = false;
+    const result = await removeDetailScreenReferenceTransaction({
+      nextSnapshot: [{ prompts: [{ screenReference: { assetRefs: [] } }] }],
+      persistSnapshot: async () => ({ ok: false }),
+      commitSnapshot: (snapshot) => { current.splice(0, current.length, ...snapshot); committed = true; },
+      releaseOld: async () => { released = true; }
+    });
+    assert.equal(result.ok, false);
+    assert.equal(committed, false);
+    assert.equal(released, false);
+    assert.equal(current[0].prompts[0].screenReference.assetRefs[0].assetId, "old");
+  });
+  await check("删除事务持久化成功后才释放旧资产", async () => {
+    const { removeDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const steps = [];
+    const result = await removeDetailScreenReferenceTransaction({
+      nextSnapshot: [{ prompts: [{ screenReference: { assetRefs: [] } }] }],
+      persistSnapshot: async () => { steps.push("persist"); return { ok: true }; },
+      commitSnapshot: () => steps.push("commit"),
+      releaseOld: async () => steps.push("release-old")
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(steps, ["persist", "commit", "release-old"]);
+  });
+  await check("不同屏释放互不影响", async () => {
+    const first = await upload("screen-reference", "screen", "group-isolated", "screen-1");
+    const second = await upload("screen-reference", "screen", "group-isolated", "screen-2");
+    const firstId = first.payload.assets[0].assetId, secondId = second.payload.assets[0].assetId;
+    const released = await releaseDetailAssets([firstId], { scope: "screen", groupId: "group-isolated", screenId: "screen-1" });
+    assert.deepEqual(released.deleted, [firstId]);
+    assert.ok((await readDetailAsset(secondId, { groupId: "group-isolated", screenId: "screen-2" })).buffer.length > 0);
+    await releaseDetailAssets([secondId], { scope: "screen", groupId: "group-isolated", screenId: "screen-2" });
+  });
+  await check("分组释放遍历活动屏与 parkedPrompts 屏级资产", async () => {
+    const active = await upload("screen-reference", "screen", "group-parked", "active");
+    const parked = await upload("screen-reference", "screen", "group-parked", "parked");
+    const persistence = await readFile("src/features/detail/detail-asset-persistence.mjs", "utf8");
+    assert.match(persistence, /group\?\.prompts[\s\S]*group\?\.parkedPrompts/);
+    await releaseDetailAssets([active.payload.assets[0].assetId], { scope: "screen", groupId: "group-parked", screenId: "active" });
+    await releaseDetailAssets([parked.payload.assets[0].assetId], { scope: "screen", groupId: "group-parked", screenId: "parked" });
+    await assert.rejects(() => getDetailAssetRecord(active.payload.assets[0].assetId), /detail_asset_not_found/);
+    await assert.rejects(() => getDetailAssetRecord(parked.payload.assets[0].assetId), /detail_asset_not_found/);
+  });
+  await check("持久化失败时本地旧 assetId 与服务端旧二进制保持一致", async () => {
+    const { replaceDetailScreenReferenceTransaction } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    let local = [{ screenReference: { assetRefs: [{ assetId: "old" }] } }];
+    let serverOldExists = true;
+    const result = await replaceDetailScreenReferenceTransaction({
+      upload: async () => ({ assetId: "new" }),
+      createSnapshot: (asset) => [{ screenReference: { assetRefs: [asset] } }],
+      persistSnapshot: async () => ({ ok: false }),
+      commitSnapshot: (snapshot) => { local = snapshot; },
+      releaseOld: async () => { serverOldExists = false; },
+      releaseNew: async () => {}
+    });
+    assert.equal(result.ok, false);
+    assert.equal(local[0].screenReference.assetRefs[0].assetId, "old");
+    assert.equal(serverOldExists, true);
+  });
+  await check("真实 registerImagesRoutes 的 /api/images 只 mock 上游且接收三类附件", async () => {
+    const nativeFetch = globalThis.fetch;
+    const product = new File(["product-bytes"], "product.png", { type: "image/png" });
+    const globalRef = new File(["global-bytes"], "global.png", { type: "image/png" });
+    const screenRef = new File(["screen-bytes"], "screen.png", { type: "image/png" });
+    const meta = [
+      { role: "product", index: 0, screenId: null, name: "product.png", type: "image/png" },
+      { role: "reference", index: 1, screenId: null, name: "global.png", type: "image/png" },
+      { role: "screen-reference", index: 2, screenId: "screen-8", name: "screen.png", type: "image/png" }
+    ];
+    const upstream = [];
+    globalThis.fetch = async (input, options = {}) => {
+      const url = String(input?.url || input);
+      if (url.startsWith(base)) return nativeFetch(input, options);
+      upstream.push({ url, options });
+      const rawBody = options.body;
+      const body = typeof rawBody === "string" ? JSON.parse(rawBody) : rawBody;
+      const forwardedCount = Array.isArray(body?.image_urls) ? body.image_urls.length
+        : (body instanceof FormData ? body.getAll("image").length : 0);
+      assert.equal(forwardedCount, 3, "mock upstream must receive all three attachments");
+      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("mock-generated-image").toString("base64") }] }), {
+        status: 200, headers: { "content-type": "application/json" }
+      });
+    };
+    try {
+      const form = new FormData();
+      form.set("apiKey", "test-only-not-a-real-key");
+      form.set("model", "tt-image-2");
+      form.set("channelId", "silent-tt2-line-15");
+      form.set("dispatchMode", "manual");
+      form.set("prompt", "integration test only; no real model request");
+      form.set("imageSize", "1K");
+      form.set("aspectRatio", "1:1");
+      form.set("n", "1");
+      form.set("source", "detail-main");
+      form.set("deferAutoSave", "1");
+      form.set("referenceMeta", JSON.stringify(meta));
+      form.append("image", product, product.name);
+      form.append("image", globalRef, globalRef.name);
+      form.append("image", screenRef, screenRef.name);
+      const response = await nativeFetch(base + "/api/images", { method: "POST", body: form });
+      const payload = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(payload));
+      assert.equal(realImageRouteObservation.files.length, 3);
+      assert.deepEqual(realImageRouteObservation.files.map((file) => file.name), ["product.png", "global.png", "screen.png"]);
+      assert.deepEqual(realImageRouteObservation.referenceMeta.map((item) => [item.role, item.index, item.screenId]), [
+        ["product", 0, null], ["reference", 1, null], ["screen-reference", 2, "screen-8"]
+      ]);
+      assert.equal(upstream.length, 1, "exactly one simulated upstream request expected");
+      assert.ok(upstream.every((item) => !item.url.startsWith(base)));
+      assert.deepEqual(payload.historyItems?.[0]?.references?.map((item) => [item.role, item.index]), [
+        ["product", 0], ["reference", 1], ["screen-reference", 2]
+      ]);
+    } finally {
+      globalThis.fetch = nativeFetch;
+    }
+  });
+
   console.log(JSON.stringify({ ok: true, total: passed, passed, failed: 0 }, null, 2));
 } finally {
   if (server) { server.close(); await once(server, "close"); }
