@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/detail-auto-d1c1-r2-batch-race-ui
+      - fix/detail-auto-e0-react-restore-loop
   workflow_dispatch:
 
 permissions:
