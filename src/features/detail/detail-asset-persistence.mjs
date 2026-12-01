@@ -3,6 +3,7 @@ import { postForm, postJson } from "../../api/client.js";
 import { fetchImageBlob } from "../../api/assets.js";
 import { readJsonStorage, writeJsonStorage } from "../../lib/storage/json-storage.js";
 import { imageFilesFromList } from "../../shared/image-input.js";
+import { normalizeScreenReference, compileScreenReferencePrompt } from "./detail-screen-reference.mjs";
 const STORAGE_PREFIX = import.meta.env?.VITE_JINGYIN_STORAGE_PREFIX || "jingyin-internal";
 const DETAIL_DRAFT_ASSETS_KEY = STORAGE_PREFIX + "-detail-draft-assets-v1";
 export const MAX_DETAIL_FILES = 6;
@@ -68,7 +69,8 @@ export function createDetailAssetState(refContainer, groups = []) {
   if (refContainer.detailAssetState) return refContainer.detailAssetState;
   const draftAssets = loadDraftAssets();
   const hasPersistedAssets = [...draftAssets.product, ...draftAssets.reference].length > 0
-    || groups.some((group) => (group.assetRefs?.product || []).length + (group.assetRefs?.reference || []).length > 0);
+    || groups.some((group) => (group.assetRefs?.product || []).length + (group.assetRefs?.reference || []).length > 0
+      || [...(group.prompts || []), ...(group.parkedPrompts || [])].some((prompt) => (prompt.screenReference?.assetRefs || []).length > 0));
   const state = {
     draftAssets,
     error: "",
@@ -196,18 +198,29 @@ export function createDetailAssetActions(refContainer, state, options) {
           restoreList(state.draftAssets.product),
           restoreList(state.draftAssets.reference)
         ]);
-        const initialGroups = state.groupsRef.current.filter((group) => group?.assetRefs);
+        const initialGroups = state.groupsRef.current.filter((group) => group?.assetRefs
+          || [...(group.prompts || []), ...(group.parkedPrompts || [])].some((prompt) => prompt?.screenReference?.assetRefs?.length));
         const restoredGroups = await Promise.all(initialGroups.map(async (group) => {
           const refs = group.assetRefs || {};
-          const [product, reference] = await Promise.all([
-            restoreList(refs.product),
-            restoreList(refs.reference)
-          ]);
+          const [product, reference] = await Promise.all([restoreList(refs.product), restoreList(refs.reference)]);
+          const restoreScreenList = async (list) => Promise.all((list || []).map(async (prompt) => {
+            const screenReference = normalizeScreenReference(prompt.screenReference);
+            const restored = await restoreList(screenReference.assetRefs);
+            const nextReference = { ...screenReference, ...(restored.files[0] ? { file: restored.files[0] } : {}) };
+            const baseText = typeof nextReference.baseText === "string" ? nextReference.baseText : prompt.text;
+            return {
+              ...prompt,
+              text: screenReference.assetRefs.length ? compileScreenReferencePrompt(baseText, nextReference) : prompt.text,
+              screenReference: nextReference,
+              screenReferenceRestoreError: restored.error
+            };
+          }));
+          const prompts = await restoreScreenList(group.prompts);
+          const parkedPrompts = await restoreScreenList(group.parkedPrompts);
+          const screenErrors = [...prompts, ...parkedPrompts].map((prompt) => prompt.screenReferenceRestoreError).filter(Boolean);
           return {
-            id: group.id,
-            productFiles: product.files,
-            referenceFiles: reference.files,
-            assetRestoreError: product.error || reference.error
+            id: group.id, productFiles: product.files, referenceFiles: reference.files, prompts, parkedPrompts,
+            assetRestoreError: product.error || reference.error || screenErrors[0] || ""
           };
         }));
         if (isCancelled()) return;
@@ -224,6 +237,8 @@ export function createDetailAssetActions(refContainer, state, options) {
               ...group,
               productFiles: restored.productFiles,
               referenceFiles: restored.referenceFiles,
+              prompts: restored.prompts,
+              parkedPrompts: restored.parkedPrompts,
               assetRestoreError: restored.assetRestoreError
             } : group;
           });
@@ -281,6 +296,21 @@ export function releaseDetailGroupAssets(group, addEvent) {
       addEvent("素材清理失败", error instanceof Error ? error.message : String(error));
     });
   }
+  for (const prompt of [...(group?.prompts || []), ...(group?.parkedPrompts || [])]) {
+    const asset = prompt?.screenReference?.assetRefs?.[0];
+    if (!asset?.assetId) continue;
+    void releaseAssets([asset.assetId], { scope: "screen", groupId: group.id, screenId: prompt.screen }).catch((error) => {
+      addEvent("单屏参考图清理失败", error instanceof Error ? error.message : String(error));
+    });
+  }
+}
+
+export function releaseDetailScreenReference(groupId, prompt, addEvent) {
+  const asset = prompt?.screenReference?.assetRefs?.[0];
+  if (!asset?.assetId) return;
+  void releaseAssets([asset.assetId], { scope: "screen", groupId, screenId: prompt.screen }).catch((error) => {
+    addEvent("单屏参考图清理失败", error instanceof Error ? error.message : String(error));
+  });
 }
 
 export function canGenerateDetailPrompt(group, state, prompt, addEvent, updateDetailPrompt) {
