@@ -647,8 +647,7 @@ export function useDetailState({
       const settled = await Promise.allSettled(
         enabledPrompts.map((prompt, index) => generateDetailPrompt(group, prompt, index))
       );
-      const batchSummary = summarizeDetailBatchSettled(settled);
-      const failed = batchSummary.failed;
+      const { failed, groupStatus } = summarizeDetailBatchSettled(settled);
       const hasAuthFailure = settled.some((item) => (
         item.status === "rejected" && isAuthErrorMessage(item.reason instanceof Error ? item.reason.message : String(item.reason))
       ));
@@ -658,7 +657,7 @@ export function useDetailState({
         addEvent("一键详情", "有分屏返回 API Key 无效，请检查 KEY");
       }
       setDetailGroups((current) => current.map((item) => (
-        item.id === groupId ? { ...item, status: batchSummary.groupStatus } : item
+        item.id === groupId ? { ...item, status: groupStatus } : item
       )));
       setDetailStatus(failed ? "failed" : "ready");
       addEvent("一键详情", failed ? `完成，${failed} 屏失败` : "全部屏幕生成完成");

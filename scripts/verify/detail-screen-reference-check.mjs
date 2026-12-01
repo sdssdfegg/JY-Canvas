@@ -285,9 +285,10 @@ try {
     assert.match(groups, /parkedPrompts: source\.parkedPrompts\.map/);
   });
   await check("异常多图屏级数据显式阻止，不静默截断", async () => {
-    const state = await readFile("src/features/detail/detail-state.js", "utf8");
+    const persistence = await readFile("src/features/detail/detail-asset-persistence.mjs", "utf8");
     const helper = await readFile("src/features/upload/reference-upload.js", "utf8");
-    assert.match(state, /screenReference\?\.assetRefs\?\.length > 1/);
+    assert.match(persistence, /assets\.length > 1/);
+    assert.match(persistence, /!prompt\?\.screenReference\?\.file/);
     assert.match(helper, /screens\.length > 1/);
     assert.match(helper, /单屏最多允许一张视觉参考图/);
   });
