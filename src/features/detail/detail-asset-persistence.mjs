@@ -3,7 +3,7 @@ import { postForm, postJson } from "../../api/client.js";
 import { fetchImageBlob } from "../../api/assets.js";
 import { readJsonStorage, writeJsonStorage } from "../../lib/storage/json-storage.js";
 import { imageFilesFromList } from "../../shared/image-input.js";
-import { normalizeScreenReference, compileScreenReferencePrompt } from "./detail-screen-reference.mjs";
+import { normalizeScreenReference, compileScreenReferencePrompt, stripScreenReferenceGuidance } from "./detail-screen-reference.mjs";
 const STORAGE_PREFIX = import.meta.env?.VITE_JINGYIN_STORAGE_PREFIX || "jingyin-internal";
 const DETAIL_DRAFT_ASSETS_KEY = STORAGE_PREFIX + "-detail-draft-assets-v1";
 export const MAX_DETAIL_FILES = 6;
@@ -211,7 +211,7 @@ export function createDetailAssetActions(refContainer, state, options) {
             const screenReference = normalizeScreenReference(prompt.screenReference);
             const restored = await restoreList(screenReference.assetRefs);
             const nextReference = { ...screenReference, ...(restored.files[0] ? { file: restored.files[0] } : {}) };
-            const baseText = typeof nextReference.baseText === "string" ? nextReference.baseText : prompt.text;
+            const baseText = typeof nextReference.baseText === "string" ? nextReference.baseText : stripScreenReferenceGuidance(prompt.text);
             const screenReferenceError = screenReference.assetRefs.length > 1
               ? "当前屏保存了多张单屏参考图，第一版只支持一张；请删除后重新上传"
               : restored.error;
