@@ -474,12 +474,7 @@ export function useDetailState({
   }
 
   async function generateDetailPrompt(group, prompt, index = 0, count = 1) {
-    if (!canGenerateDetailPrompt(group, detailAssetState, prompt, addEvent, updateDetailPrompt)) {
-      if (group?.kind !== "manual" && prompt?.screenReferenceRestoreError) {
-        throw new Error("详情素材无法恢复，请重新上传缺失素材后再生成");
-      }
-      return [];
-    }
+    if (!canGenerateDetailPrompt(group, detailAssetState, prompt, addEvent, updateDetailPrompt, true)) return [];
     if (prompt?.shouldGenerate === false || prompt?.isEmptyScreen) {
       addEvent("一键详情", `第${prompt?.screen ?? "?"}屏无独立内容，已跳过生成`);
       return;
@@ -501,19 +496,6 @@ export function useDetailState({
       ? prompt.referenceFileIndexes.map((fileIndex) => referenceFiles[fileIndex]).filter(Boolean)
       : referenceFiles.slice(0, 1);
     const screenReference = group.kind === "manual" ? null : normalizeScreenReference(prompt.screenReference);
-    if (screenReference?.assetRefs?.length > 1) {
-      const message = "当前屏保存了多张单屏参考图，第一版只支持一张；请删除后重新上传。系统未静默丢弃素材。";
-      updateDetailPrompt(group.id, prompt.screen, { status: "failed", error: message, generationMs: null });
-      addEvent("单屏参考图", message);
-      if (group.kind !== "manual") throw new Error(message);
-      return [];
-    }
-    if (group.kind !== "manual" && screenReference?.assetRefs?.length && !prompt.screenReference?.file) {
-      const message = "当前屏参考图未能恢复，请重新上传后再生成；系统已阻止发送缺少参考附件的请求";
-      updateDetailPrompt(group.id, prompt.screen, { status: "failed", error: message, generationMs: null });
-      addEvent("单屏参考图", message);
-      throw new Error(message);
-    }
     const selectedScreenReferenceFiles = screenReference?.assetRefs?.length && prompt.screenReference?.file
       ? [prompt.screenReference.file] : [];
     const { files: runFiles, referenceMeta: runReferenceMeta } = buildDetailImageAttachments(

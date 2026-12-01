@@ -503,14 +503,33 @@ try {
 
 
   await check("单屏参考图恢复失败时单屏生成被阻止且不会发送模型请求", async () => {
+    const { canGenerateDetailPrompt } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const updates = [];
+    const events = [];
+    assert.throws(() => canGenerateDetailPrompt(
+      { id: "g", kind: "ai" }, { restored: true },
+      { screen: 1, screenReferenceRestoreError: "missing" },
+      (...args) => events.push(args),
+      (_groupId, _screen, patch) => updates.push(patch),
+      true
+    ), /详情素材无法恢复/);
+    assert.equal(updates[0].status, "failed");
+    assert.equal(events.length, 1);
     const state = await readFile("src/features/detail/detail-state.js", "utf8");
-    const start = state.indexOf("async function generateDetailPrompt");
-    const end = state.indexOf("async function generateDetailGroup", start);
-    const block = state.slice(start, end);
-    assert.match(block, /prompt\?\.screenReferenceRestoreError/);
-    assert.match(block, /status: "failed"/);
-    assert.match(block, /throw new Error\("详情素材无法恢复，请重新上传缺失素材后再生成"\)/);
-    assert.ok(block.indexOf("throw new Error(message)") < block.indexOf("const payload = await generateImages(form)"));
+    assert.match(state, /canGenerateDetailPrompt\(group, detailAssetState, prompt, addEvent, updateDetailPrompt, true\)/);
+    assert.ok(state.indexOf("canGenerateDetailPrompt(group, detailAssetState, prompt, addEvent, updateDetailPrompt, true)") < state.indexOf("const payload = await generateImages(form)"));
+  });
+  await check("屏级 assetId 存在但 File 缺失时阻止模型请求", async () => {
+    const { canGenerateDetailPrompt } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+    const updates = [];
+    assert.throws(() => canGenerateDetailPrompt(
+      { id: "g", kind: "ai" }, { restored: true },
+      { screen: 2, screenReference: { assetRefs: [{ assetId: "a" }] } },
+      () => {},
+      (_groupId, _screen, patch) => updates.push(patch),
+      true
+    ), /阻止发送缺少参考附件的请求/);
+    assert.equal(updates[0].status, "failed");
   });
   await check("批量一屏失败时按失败屏数统计为 partial，其他屏继续完成", async () => {
     const { summarizeDetailBatchSettled } = await import("../../src/features/detail/detail-asset-persistence.mjs");
