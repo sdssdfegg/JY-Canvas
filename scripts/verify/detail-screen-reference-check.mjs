@@ -218,7 +218,7 @@ try {
     const global = new File(["g"], "global.png", { type: "image/png" });
     const screenA = new File(["a"], "screen-a.png", { type: "image/png" });
     const screenB = new File(["b"], "screen-b.png", { type: "image/png" });
-    const a = buildDetailImageAttachments([product], [global], [screenA, screenB], "screen-A");
+    const a = buildDetailImageAttachments([product], [global], [screenA], "screen-A");
     const form = new FormData();
     a.files.forEach((file) => form.append("image", file, file.name));
     form.set("referenceMeta", JSON.stringify(a.referenceMeta));
@@ -231,6 +231,7 @@ try {
     assert.equal(b.files[2].name, "screen-b.png");
     assert.equal(b.referenceMeta[2].screenId, "screen-B");
     assert.equal(b.files.length, 3);
+    assert.throws(() => buildDetailImageAttachments([product], [global], [screenA, screenB], "screen-A"), /单屏最多允许一张/);
   });
   await check("生图附件链路包含当前屏素材且没有静默 slice", async () => {
     const source = await readFile("src/features/detail/detail-state.js", "utf8");
