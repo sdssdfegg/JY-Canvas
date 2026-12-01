@@ -18,7 +18,7 @@ jobs:
   chromium-smoke:
     name: Node 24 + Chromium real-browser smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout exact branch commit
         uses: actions/checkout@v4
@@ -29,8 +29,20 @@ jobs:
           cache: npm
       - name: Install application dependencies from lockfile
         run: npm ci
-      - name: Build frontend and generate server bootstrap asset module
-        run: npm run build && npm run build:assets
+      - name: Build frontend
+        run: npm run build
+      - name: Generate server bootstrap assets
+        run: npm run build:assets
+      - name: D1-A asset persistence regression
+        run: node scripts/verify/detail-asset-persistence-check.mjs
+      - name: D1-B screen reference regression
+        run: node scripts/verify/detail-screen-reference-check.mjs
+      - name: D1-C1 screen ID and count regression
+        run: node scripts/verify/detail-screen-id-check.mjs && node scripts/verify/detail-count-sync-check.mjs
+      - name: Full repository test suite
+        run: npm test
+      - name: Full repository check suite
+        run: npm run check
       - name: Install pinned Playwright test runtime
         run: npm install --no-save --package-lock=false playwright@1.65.1
       - name: Install real Chromium and Linux dependencies
