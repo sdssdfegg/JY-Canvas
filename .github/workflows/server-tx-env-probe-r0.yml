@@ -95,6 +95,7 @@ jobs:
           try {
             npm run release:win
             $code = $LASTEXITCODE
+            Write-Host "Windows secure-win-release exit code: $code"
             "Windows secure-win-release exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
             if ($code -eq 0) {
               $exe = Get-ChildItem -LiteralPath $releaseDir -Filter "*.exe" -File | Select-Object -First 1
