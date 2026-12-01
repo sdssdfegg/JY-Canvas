@@ -85,14 +85,30 @@ jobs:
           $code = $LASTEXITCODE
           "npm run build exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
-      - name: Windows release build safety gate
+      - name: Windows isolated SEA release build attempt
         if: always() && runner.os == 'Windows'
+        continue-on-error: true
         shell: pwsh
         run: |
-          @"
-          Windows release build: BLOCKED / NOT EXECUTED.
-          Static inspection found that scripts/secure-win-release.mjs writes a release directory and diagnostic files, reads LOCALAPPDATA diagnostic logs, scans local service ports 8787-8797, performs external DNS/network diagnostics, and launches explorer.exe. These are side effects outside a strictly isolated build-only probe. No release invocation was attempted and no package was published or uploaded.
-          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $releaseDir = Join-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) "_server-tx-r1a-release-probe"
+          $env:JINGYIN_WIN_RELEASE_DIR = $releaseDir
+          try {
+            npm run release:win
+            $code = $LASTEXITCODE
+            "Windows secure-win-release exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            if ($code -eq 0) {
+              $exe = Get-ChildItem -LiteralPath $releaseDir -Filter "*.exe" -File | Select-Object -First 1
+              if ($null -ne $exe) {
+                "Windows release EXE: $($exe.Name), $($exe.Length) bytes (not published or uploaded)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+              } else {
+                "Windows release command returned 0 but no EXE was found." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+              }
+            }
+          } finally {
+            if (Test-Path -LiteralPath $releaseDir) {
+              Remove-Item -LiteralPath $releaseDir -Recurse -Force
+            }
+          }
 
       - name: Upload probe logs
         if: always()
