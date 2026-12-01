@@ -65,6 +65,7 @@ jobs:
         run: |
           npm test
           $code = $LASTEXITCODE
+          Write-Host "npm test exit code: $code"
           "npm test exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Windows project check
@@ -74,6 +75,7 @@ jobs:
         run: |
           npm run check
           $code = $LASTEXITCODE
+          Write-Host "npm run check exit code: $code"
           "npm run check exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Windows project build
@@ -83,6 +85,7 @@ jobs:
         run: |
           npm run build
           $code = $LASTEXITCODE
+          Write-Host "npm run build exit code: $code"
           "npm run build exit code: $code" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Windows isolated SEA release build attempt
