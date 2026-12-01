@@ -132,8 +132,8 @@ async function main() {
   const keyBlock = /const DETAIL_PROMPT_STORAGE_KEYS = \[([\s\S]*?)\];/.exec(group);
   const promptKeys = keyBlock ? [...keyBlock[1].matchAll(/"([A-Za-z0-9_]+)"/g)].map((m) => m[1]) : [];
   // V2-COUNT-MODE：新增 shouldGenerate/isEmptyScreen 两键（19→21），供跳过空屏跨刷新保留。
-  // 手动分屏：新增 source 键（21→22），标记分屏来自用户自建还是 AI 策划。
-  push("S19 prompt 白名单 22 键已取到", promptKeys.length === 22, "实测 " + promptKeys.length + " 键");
+  // 手动分屏：新增 source 键（21→22）；D1-C1 新增 screenReference（22→23）。
+  push("S19 prompt 白名单 23 键已取到", promptKeys.length === 23, "实测 " + promptKeys.length + " 键");
   push("S20 prompt 白名单无重复键", new Set(promptKeys).size === promptKeys.length);
   const forbiddenSchema = ["narrative:", "screenRoles:", "dedupLog:", "visualDna:", "mustNotClaim:", "confidence:"];
   push("S21 未定义任何 planning 内部专业 schema",
@@ -446,9 +446,9 @@ async function main() {
     check("R17 用户看到/编辑/复制的提示词与最终请求字段一致", () => {
       const view = read("src/features/detail/DetailView.jsx");
       const state = read("src/features/detail/detail-state.js");
-      if (!view.includes("value={prompt.text}") || !view.includes("updateDetailPrompt(activeDetailGroup.id, prompt.screen, { text: event.target.value })")) throw new Error("提示词编辑器未绑定 prompt.text");
+      if (!view.includes("value={prompt.text}") || !(view.includes("updateDetailPrompt(activeDetailGroup.id, prompt.screen, { text: event.target.value })") || view.includes("updateScreenPromptText(activeDetailGroup.id, prompt.screen, event.target.value)"))) throw new Error("提示词编辑器未绑定 prompt.text");
       if (!view.includes("copyText(prompt.text,")) throw new Error("复制操作未使用 prompt.text");
-      if (!state.includes('form.set("prompt", prompt.text)')) throw new Error("最终请求未使用 prompt.text");
+      if (!state.includes('form.set("prompt", prompt.text)')) throw new Error("最终请求未使用已编译的 prompt.text");
       if (selectedForm.get("prompt") !== selectedPrompt.text) throw new Error("编辑后的提示词未原样进入最终请求");
     });
 
