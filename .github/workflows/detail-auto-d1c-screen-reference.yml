@@ -1,0 +1,126 @@
+name: DETAIL-AUTO-D1-C1 Screen Reference
+on:
+  push:
+    branches:
+      - feat/detail-auto-d1c-screen-reference
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: detail-auto-d1c-screen-reference-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    name: Node 24 D1-A D1-B D1-C1 verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Prepare logs
+        run: |
+          mkdir -p d1c-logs
+          { echo "Node: $(node --version)"; echo "npm: $(npm --version)"; echo "Commit: ${GITHUB_SHA}"; echo "Branch: ${GITHUB_REF_NAME}"; } | tee d1c-logs/runtime.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: D1-A focused regression (required)
+        id: d1a
+        shell: bash
+        run: |
+          set +e
+          node scripts/verify/detail-v2-engineering-chain-check.mjs 2>&1 | tee d1c-logs/d1a.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: D1-B asset persistence (required)
+        id: d1b
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          node scripts/verify/detail-asset-persistence-check.mjs 2>&1 | tee d1c-logs/d1b.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: D1-C1 screen reference (required)
+        id: d1c
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          node scripts/verify/detail-screen-reference-check.mjs 2>&1 | tee d1c-logs/d1c.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Full repository diagnostic — npm test
+        id: npm_test
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          npm test 2>&1 | tee d1c-logs/npm-test.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [[ "$code" != "0" ]]; then echo "::warning::npm test failed; see artifact. Not counted as focused PASS."; fi
+          exit "$code"
+      - name: Full repository diagnostic — npm run check
+        id: npm_check
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          npm run check 2>&1 | tee d1c-logs/npm-check.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [[ "$code" != "0" ]]; then echo "::warning::npm run check failed; see artifact. Not counted as focused PASS."; fi
+          exit "$code"
+      - name: Size ratchet diagnostic
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          node scripts/verify/size-ratchet-check.mjs > d1c-logs/size-ratchet.log 2>&1
+          code=$?
+          echo "EXIT_CODE=$code" >> d1c-logs/size-ratchet.log
+          exit "$code"
+      - name: Lint ratchet diagnostic
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          node scripts/verify/lint-ratchet-check.mjs > d1c-logs/lint-ratchet.log 2>&1
+          code=$?
+          echo "EXIT_CODE=$code" >> d1c-logs/lint-ratchet.log
+          exit "$code"
+      - name: Upload verification artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: detail-auto-d1c-screen-reference-logs
+          path: d1c-logs/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Required gate summary
+        if: always()
+        env:
+          D1A: ${{ steps.d1a.outputs.exit_code }}
+          D1B: ${{ steps.d1b.outputs.exit_code }}
+          D1C: ${{ steps.d1c.outputs.exit_code }}
+          NPM_TEST: ${{ steps.npm_test.outputs.exit_code }}
+          NPM_CHECK: ${{ steps.npm_check.outputs.exit_code }}
+        run: |
+          {
+            echo "## D1-C1 verification"
+            [[ "$D1A" == "0" ]] && echo "- D1-A: PASS" || echo "- D1-A: FAIL (${D1A:-not recorded})"
+            [[ "$D1B" == "0" ]] && echo "- D1-B: PASS" || echo "- D1-B: FAIL (${D1B:-not recorded})"
+            [[ "$D1C" == "0" ]] && echo "- D1-C1: PASS" || echo "- D1-C1: FAIL (${D1C:-not recorded})"
+            [[ "$NPM_TEST" == "0" ]] && echo "- npm test: PASS" || echo "- npm test: WARNING (${NPM_TEST:-not recorded})"
+            [[ "$NPM_CHECK" == "0" ]] && echo "- npm run check: PASS" || echo "- npm run check: WARNING (${NPM_CHECK:-not recorded})"
+            echo "No real text or image generation model is called by these tests."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$D1A" == "0" && "$D1B" == "0" && "$D1C" == "0" ]]
