@@ -58,6 +58,7 @@ jobs:
             echo "END_UTC=$end"
             echo "EXIT_CODE=$code"
           } >> regression-logs/focused.log
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           {
             echo "### D1-A focused regression"
             echo "- Command: `node scripts/verify/detail-v2-engineering-chain-check.mjs`"
@@ -84,6 +85,7 @@ jobs:
             echo "END_UTC=$end"
             echo "EXIT_CODE=$code"
           } >> regression-logs/npm-test.log
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           {
             echo "### npm test"
             echo "- Command: `npm test`"
@@ -110,6 +112,7 @@ jobs:
             echo "END_UTC=$end"
             echo "EXIT_CODE=$code"
           } >> regression-logs/npm-check.log
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           {
             echo "### npm run check"
             echo "- Command: `npm run check`"
@@ -132,12 +135,12 @@ jobs:
         if: always()
         shell: bash
         env:
-          FOCUSED: ${{ steps.focused.outcome }}
-          NPM_TEST: ${{ steps.npm_test.outcome }}
-          NPM_CHECK: ${{ steps.npm_check.outcome }}
+          FOCUSED: ${{ steps.focused.outputs.exit_code }}
+          NPM_TEST: ${{ steps.npm_test.outputs.exit_code }}
+          NPM_CHECK: ${{ steps.npm_check.outputs.exit_code }}
         run: |
           echo "focused=$FOCUSED npm_test=$NPM_TEST npm_check=$NPM_CHECK" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ "$FOCUSED" != "success" || "$NPM_TEST" != "success" || "$NPM_CHECK" != "success" ]]; then
+          if [[ "$FOCUSED" != "0" || "$NPM_TEST" != "0" || "$NPM_CHECK" != "0" ]]; then
             echo "One or more required commands failed; see logs/artifact." >&2
             exit 1
           fi
