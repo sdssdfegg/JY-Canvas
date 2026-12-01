@@ -377,6 +377,18 @@ export function sanitizeDetailGroupsForStorage(groups) {
           results: (sourcePrompt.results || []).map(sanitizeDetailResultForStorage),
           ...(sourcePrompt.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(sourcePrompt.screenReference) } : {})
         };
+      }),
+      parkedPrompts: (source.parkedPrompts || []).map((prompt) => {
+        const sourcePrompt = prompt || {};
+        const nextPrompt = {};
+        DETAIL_PROMPT_STORAGE_KEYS.forEach((key) => {
+          if (Object.prototype.hasOwnProperty.call(sourcePrompt, key)) nextPrompt[key] = sourcePrompt[key];
+        });
+        return {
+          ...nextPrompt,
+          results: (sourcePrompt.results || []).map(sanitizeDetailResultForStorage),
+          ...(sourcePrompt.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(sourcePrompt.screenReference) } : {})
+        };
       })
     };
   }).slice(0, 20);
@@ -404,6 +416,16 @@ export function loadDetailGroups() {
       results: (prompt?.results || []).map((result, resultIndex) => ({
         ...result,
         id: String(result?.id || `stored_detail_${groupIndex}_${promptIndex}_${resultIndex}`),
+        image: sanitizeStoredImage(result?.image),
+        source: "detail-main"
+      }))
+    })),
+    parkedPrompts: (group?.parkedPrompts || []).map((prompt, promptIndex) => ({
+      ...prompt,
+      ...(prompt?.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(prompt.screenReference) } : {}),
+      results: (prompt?.results || []).map((result, resultIndex) => ({
+        ...result,
+        id: String(result?.id || `stored_detail_${groupIndex}_parked_${promptIndex}_${resultIndex}`),
         image: sanitizeStoredImage(result?.image),
         source: "detail-main"
       }))
