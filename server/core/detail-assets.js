@@ -77,9 +77,13 @@ async function writeIndex(index) {
 }
 
 function publicAsset(record) {
-  const reference = record.references?.find((item) => item.scope === "group")
-    || record.references?.[0]
-    || { scope: record.scope, groupId: record.groupId || null, screenId: record.screenId ?? null };
+  const reference = record.role === "screen-reference"
+    ? record.references?.find((item) => item.scope === "screen" && item.groupId === record.groupId
+      && String(item.screenId ?? "") === String(record.screenId ?? ""))
+    : record.references?.find((item) => item.scope === "group")
+      || record.references?.find((item) => item.scope !== "screen")
+      || record.references?.[0]
+      || { scope: record.scope, groupId: record.groupId || null, screenId: record.screenId ?? null };
   return {
     assetId: record.assetId,
     role: record.role,
@@ -96,8 +100,10 @@ function publicAsset(record) {
 
 export async function createDetailAsset(file, options = {}) {
   const role = String(options.role || "");
-  if (!["product", "global-reference"].includes(role)) throw new Error("invalid_detail_asset_role");
+  if (!["product", "global-reference", "screen-reference"].includes(role)) throw new Error("invalid_detail_asset_role");
   const scope = validateScope(options.scope, options.groupId, options.screenId);
+  if (role === "screen-reference" && scope !== "screen") throw new Error("screen_reference_requires_screen_scope");
+  if (role !== "screen-reference" && scope === "screen") throw new Error("screen_scope_requires_screen_reference_role");
   const mimeType = String(file?.mimetype || file?.type || "").toLowerCase().split(";")[0].trim();
   const extension = MIME_EXTENSIONS[mimeType];
   if (!extension) throw new Error("unsupported_detail_asset_mime_type");
@@ -150,6 +156,15 @@ export async function attachDetailAssets(assetIds, options = {}) {
       return record;
     });
     for (const record of records) {
+      if (record.role === "screen-reference") {
+        if (scope !== "screen" || record.scope !== "screen"
+          || String(record.groupId || "") !== String(options.groupId || "")
+          || String(record.screenId ?? "") !== String(options.screenId ?? "")) {
+          throw new Error("screen_reference_identity_mismatch");
+        }
+      } else if (scope === "screen" || record.scope === "screen") {
+        throw new Error("screen_scope_requires_screen_reference_role");
+      }
       await stat(assetFilePath(record.assetId, record.filename));
     }
     for (const record of records) {
@@ -175,13 +190,24 @@ export async function releaseDetailAssets(assetIds, options = {}) {
   const scope = String(options.scope || "");
   if (!["draft", "group", "screen"].includes(scope)) throw new Error("invalid_detail_asset_scope");
   if (scope !== "draft" && !String(options.groupId || "").trim()) throw new Error("detail_asset_group_id_required");
+  if (scope === "screen" && (options.screenId === undefined || options.screenId === null || String(options.screenId).trim() === "")) {
+    throw new Error("detail_asset_screen_id_required");
+  }
   const removed = [];
   const retained = [];
   await withIndexLock(async () => {
     const index = await readIndex();
-    for (const id of ids) {
+    const records = ids.map((id) => {
       const record = index.assets[id];
       if (!record) throw new Error("detail_asset_not_found");
+      if (record.role === "screen-reference") {
+        if (scope !== "screen" || String(record.groupId || "") !== String(options.groupId || "")
+          || String(record.screenId ?? "") !== String(options.screenId ?? "")) throw new Error("screen_reference_identity_mismatch");
+      } else if (scope === "screen") throw new Error("screen_scope_requires_screen_reference_role");
+      return record;
+    });
+    for (const record of records) {
+      const id = record.assetId;
       record.references = record.references.filter((item) => !(
         item.scope === scope
         && item.groupId === (options.groupId ? String(options.groupId) : null)
