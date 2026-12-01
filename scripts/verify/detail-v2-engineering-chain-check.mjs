@@ -170,10 +170,13 @@ async function main() {
   globalThis.fetch = async (url, init) => {
     fetchCalls.push({ url, init });
     if (fetchMode === "abort") { const err = new Error("aborted"); err.name = "AbortError"; throw err; }
+    const payload = String(url).includes("/api/detail-prompts")
+      ? { ok: true, group: { id: "g-plan", label: "AI计划", name: "AI计划", createdAt: 1, status: "ready", params: { model: "m", imageSize: "1024x1024", ratio: "1:1", channelId: "" }, prompts: [{ screen: 1, text: "AI策划屏", enabled: true, status: "idle" }] }, planning: { source: "mock" } }
+      : { ok: true, images: [{ url: "blob:x" }] };
     return {
       ok: true, status: 200, headers: { get: () => "application/json" },
-      json: async () => ({ ok: true, images: [{ url: "blob:x" }] }),
-      text: async () => JSON.stringify({ ok: true, images: [{ url: "blob:x" }] }),
+      json: async () => payload,
+      text: async () => JSON.stringify(payload),
       clone() { return this; }
     };
   };
@@ -188,7 +191,7 @@ async function main() {
     // 以别名调用：ssrLoadModule 加载的是 mock hooks 后的普通函数，不是真 React hook，
     // 借 useDetailState 之名会触发 react-hooks/rules-of-hooks 误判，用别名明确其普通函数身份。
     const { useDetailState: invokeDetailState } = await server.ssrLoadModule("/src/features/detail/detail-state.js");
-    const { sanitizeDetailGroupsForStorage, normalizeDetailSettings } = await server.ssrLoadModule("/src/features/detail/detail-group.js");
+    const { sanitizeDetailGroupsForStorage, normalizeDetailSettings, loadDetailGroups } = await server.ssrLoadModule("/src/features/detail/detail-group.js");
     const ctxApi = await server.ssrLoadModule("/src/features/detail/detail-state.js");
 
     // ── ⑦ postForm parity（fetch 探针：不传 options 时键集合恰为 method/body/headers）──
@@ -287,8 +290,8 @@ async function main() {
       ]
     });
     // 槽位顺序 = useDetailState 解构顺序（0..18 useState, 19..22 useRef）。
-    const makePreset = () => [
-      { model: "m", channelId: "" }, [], [], [], [makeGroup()], "idle", "g1", null,
+    const makePreset = ({ group = makeGroup(), groups = group ? [group] : [], productFiles = [], referenceFiles = [], activeGroupId = group?.id || "" } = {}) => [
+      { model: "m", channelId: "" }, [], productFiles, referenceFiles, groups, "idle", activeGroupId, null,
       5, true, null, null, 1, { x: 0, y: 0 }, false, null, [], false, null,
       { current: null }, { current: null }, { current: null }, { current: false }
     ];
@@ -341,6 +344,157 @@ async function main() {
       for (const bad of ["planningContext", "planning", "evil", "JINGYIN_DETAIL_V2_PLANNING_SKILL"]) {
         if (text.includes(bad)) throw new Error("落盘串入会话态: " + bad);
       }
+    });
+
+
+    // ── DETAIL-AUTO-D1-A：一键详情真实 hook → FormData 回归（零真实上游）──
+    const product0 = new File(["product-zero"], "product-0.png", { type: "image/png" });
+    const product1 = new File(["product-one"], "product-1.png", { type: "image/png" });
+    const reference0 = new File(["reference-zero"], "reference-0.png", { type: "image/png" });
+    const reference1 = new File(["reference-one"], "reference-1.png", { type: "image/png" });
+    const readImageRequest = (call) => {
+      if (!call || !(call.init?.body instanceof FormData)) throw new Error("未捕获到真实 FormData 请求");
+      return call.init.body;
+    };
+
+    // R12：手动新增屏只建本地 manual group，不得调用自动策划接口。
+    globalThis.__v218Mock.setPreset(makePreset({
+      group: null, groups: [], productFiles: [product0], referenceFiles: [reference0], activeGroupId: ""
+    }));
+    const manualApi = invokeDetailState(deps);
+    fetchCalls.length = 0;
+    manualApi.ensureManualGroupAndAddScreen();
+    const manualCreated = globalThis.__v218Mock.get(4)[0];
+    check("R12 手动新增创建 manual 分组且不调用 AI 策划接口", () => {
+      if (manualCreated?.kind !== "manual" || manualCreated.prompts.length !== 1) throw new Error("手动分组未正确创建");
+      if (fetchCalls.some((call) => String(call.url).includes("/api/detail-prompts"))) throw new Error("手动流程误调 AI 策划接口");
+    });
+
+    // R13：自动策划真实调用 /api/detail-prompts，并分别传 productImage/referenceImage。
+    globalThis.__v218Mock.setPreset(makePreset({
+      group: null, groups: [], productFiles: [product0], referenceFiles: [reference0], activeGroupId: ""
+    }));
+    const planningApi = invokeDetailState(deps);
+    fetchCalls.length = 0;
+    fetchMode = "success";
+    await planningApi.createDetailPromptPlan();
+    const planningCall = fetchCalls.find((call) => String(call.url).includes("/api/detail-prompts"));
+    check("R13 自动策划进入现有 API 并按角色上传商品图/全局参考图", () => {
+      const form = readImageRequest(planningCall);
+      const payload = JSON.parse(form.get("payload") || "{}");
+      if (form.getAll("productImage").map((file) => file.name).join() !== "product-0.png") throw new Error("商品图字段或附件不符");
+      if (form.getAll("referenceImage").map((file) => file.name).join() !== "reference-0.png") throw new Error("全局参考图字段或附件不符");
+      if (payload.analysisMode !== "ai" || payload.countMode !== "fixed") throw new Error("AI/fixed 规划参数丢失");
+    });
+
+    async function captureDetailImageRequest(prompt, products, references) {
+      const group = {
+        ...makeGroup(),
+        kind: "ai",
+        productFiles: products,
+        referenceFiles: references,
+        params: { model: "m", imageSize: "1024x1024", ratio: "1:1", channelId: "" },
+        prompts: [prompt]
+      };
+      globalThis.__v218Mock.setPreset(makePreset({ group, productFiles: [], referenceFiles: [] }));
+      const api = invokeDetailState(deps);
+      fetchMode = "success";
+      fetchCalls.length = 0;
+      await api.generateDetailPrompt(group, prompt);
+      return readImageRequest(fetchCalls.find((call) => String(call.url).includes("/api/images")));
+    }
+
+    // R14：显式空数组在真实 FormData 中不含商品图；全局参考图仍按索引进入附件。
+    const noProductPrompt = { screen: 1, text: "编辑后的场景屏提示词", enabled: true, status: "idle", productFileIndexes: [], referenceFileIndexes: [1] };
+    const noProductForm = await captureDetailImageRequest(noProductPrompt, [product0, product1], [reference0, reference1]);
+    const noProductAttachments = noProductForm.getAll("image");
+    const noProductMeta = JSON.parse(noProductForm.get("referenceMeta") || "[]");
+    check("R14 显式空商品索引在最终 FormData 中不传商品原图", () => {
+      if (noProductAttachments.map((file) => file.name).join() !== "reference-1.png") throw new Error("最终附件错误: " + noProductAttachments.map((file) => file.name).join(","));
+      if (noProductMeta.length !== 1 || noProductMeta[0].role !== "reference") throw new Error("参考图角色元数据错误");
+    });
+
+    // R15：指定索引只取指定商品图；商品/参考角色和顺序在最终请求中保持一致。
+    const selectedPrompt = { screen: 2, text: "用户编辑后的最终提示词", enabled: true, status: "idle", productFileIndexes: [1], referenceFileIndexes: [0] };
+    const selectedForm = await captureDetailImageRequest(selectedPrompt, [product0, product1], [reference0, reference1]);
+    const selectedAttachments = selectedForm.getAll("image");
+    const selectedMeta = JSON.parse(selectedForm.get("referenceMeta") || "[]");
+    check("R15 指定商品索引只传对应商品图且 referenceMeta 角色/顺序一致", () => {
+      if (selectedAttachments.map((file) => file.name).join() !== "product-1.png,reference-0.png") throw new Error("最终附件顺序/选择错误");
+      if (selectedMeta.map((item) => item.role).join() !== "product,reference") throw new Error("角色顺序错误");
+    });
+
+    // R16：字段缺失才走旧存档首张商品图兼容；显式 [] 与缺失不等价。
+    const legacyPrompt = { screen: 3, text: "旧存档提示词", enabled: true, status: "idle", referenceFileIndexes: [] };
+    const legacyForm = await captureDetailImageRequest(legacyPrompt, [product0, product1], [reference0]);
+    check("R16 旧数据缺失 productFileIndexes 才回退首张，显式空数组不回退", () => {
+      if (legacyForm.getAll("image").map((file) => file.name).join() !== "product-0.png") throw new Error("旧字段缺失兼容回退异常");
+      const clean = sanitizeDetailGroupsForStorage([{ id: "old", params: {}, prompts: [{ screen: 1, text: "legacy" }, { screen: 2, text: "empty", productFileIndexes: [] }] }]);
+      const [missing, explicitEmpty] = clean[0].prompts;
+      if (Object.prototype.hasOwnProperty.call(missing, "productFileIndexes")) throw new Error("旧字段缺失被擅自补成字段");
+      if (!Array.isArray(explicitEmpty.productFileIndexes) || explicitEmpty.productFileIndexes.length !== 0) throw new Error("显式空数组被归一化破坏");
+    });
+
+    // R17：编辑器显示/复制与最终生图请求使用同一 prompt.text。
+    check("R17 用户看到/编辑/复制的提示词与最终请求字段一致", () => {
+      const view = read("src/features/detail/DetailView.jsx");
+      const state = read("src/features/detail/detail-state.js");
+      if (!view.includes("value={prompt.text}") || !view.includes("updateDetailPrompt(activeDetailGroup.id, prompt.screen, { text: event.target.value })")) throw new Error("提示词编辑器未绑定 prompt.text");
+      if (!view.includes("copyText(prompt.text,")) throw new Error("复制操作未使用 prompt.text");
+      if (!state.includes('form.set("prompt", prompt.text)')) throw new Error("最终请求未使用 prompt.text");
+      if (selectedForm.get("prompt") !== selectedPrompt.text) throw new Error("编辑后的提示词未原样进入最终请求");
+    });
+
+    // R18：批量生成按有效分屏逐屏提交，n=1，结果按 detailScreen 回写原屏。
+    const batchGroup = {
+      ...makeGroup(),
+      kind: "ai",
+      productFiles: [],
+      referenceFiles: [],
+      params: { model: "m", imageSize: "1024x1024", ratio: "1:1", channelId: "" },
+      prompts: [
+        { screen: 1, text: "批量屏一", enabled: true, status: "idle", productFileIndexes: [], referenceFileIndexes: [] },
+        { screen: 2, text: "批量屏二", enabled: true, status: "idle", productFileIndexes: [], referenceFileIndexes: [] }
+      ]
+    };
+    globalThis.__v218Mock.setPreset(makePreset({ group: batchGroup }));
+    const batchApi = invokeDetailState(deps);
+    fetchMode = "success";
+    fetchCalls.length = 0;
+    await batchApi.generateDetailGroup(batchGroup.id);
+    const batchCalls = fetchCalls.filter((call) => String(call.url).includes("/api/images"));
+    const batchForms = batchCalls.map((call) => readImageRequest(call));
+    const batchState = globalThis.__v218Mock.get(4)[0];
+    check("R18 批量生成两屏恰提交两任务(n=1)且结果回写对应屏", () => {
+      if (batchForms.length !== 2) throw new Error("任务数错误: " + batchForms.length);
+      if (batchForms.map((form) => form.get("prompt")).sort().join("|") !== "批量屏一|批量屏二") throw new Error("批量提示词漏屏或重复");
+      if (batchForms.some((form) => form.get("n") !== "1")) throw new Error("单屏任务 n 不为 1");
+      const prompts = batchState.prompts;
+      if (prompts.some((prompt) => prompt.status !== "success" || prompt.results?.[0]?.detailScreen !== prompt.screen)) throw new Error("屏级结果未正确回写");
+    });
+
+    // R19：旧存档加载保留缺失字段语义与显式空数组。
+    const { DETAIL_GROUPS_KEY } = await server.ssrLoadModule("/src/shared/app-defaults.js");
+    globalThis.localStorage.setItem(DETAIL_GROUPS_KEY, JSON.stringify([{
+      id: "legacy", label: "旧组", params: {}, prompts: [
+        { screen: 1, text: "缺失字段" },
+        { screen: 2, text: "显式空数组", productFileIndexes: [] }
+      ]
+    }]));
+    const loadedLegacy = loadDetailGroups();
+    check("R19 旧存档加载不把字段缺失与显式空数组混为一谈", () => {
+      const prompts = loadedLegacy[0]?.prompts || [];
+      if (Object.prototype.hasOwnProperty.call(prompts[0] || {}, "productFileIndexes")) throw new Error("旧字段缺失被补值");
+      if (!Array.isArray(prompts[1]?.productFileIndexes) || prompts[1].productFileIndexes.length !== 0) throw new Error("显式空数组加载后丢失");
+    });
+
+    // R20：服务端图片路由只接收客户端 image 附件，不另行注入 productImage。
+    check("R20 服务端生图路由不二次注入商品原图并保留归档链", () => {
+      const route = read("server/routes/images.routes.js");
+      if (!route.includes('imageForwardUpload.array("image"') || !route.includes("const files = req.files || []")) throw new Error("服务端附件入口变化");
+      if (route.includes("productImage")) throw new Error("服务端出现额外商品图注入路径");
+      if (!route.includes("imageRequestVariantsForCandidate(forwardParams, files, candidate)")) throw new Error("最终渠道请求未使用实际附件");
+      if (!route.includes("archiveReferenceAssets") || !route.includes("buildHistoryItems") || !route.includes("persistGeneratedItemsInBackground")) throw new Error("结果归档链缺失");
     });
   } finally {
     await server.close();
