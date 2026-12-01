@@ -212,19 +212,31 @@ try {
     assert.equal("file" in clean, false);
     assert.equal("file" in clean.assetRefs[0], false);
   });
-  await check("screen-reference 元信息 index 与附件顺序可对齐", async () => {
-    const { detailScreenReferenceMeta } = await import("../../src/features/upload/reference-upload.js");
-    const file = new File(["x"], "screen.png", { type: "image/png" });
-    const meta = detailScreenReferenceMeta([file], 3, "screen-42");
-    assert.equal(meta[0].role, "screen-reference");
-    assert.equal(meta[0].index, 3);
-    assert.equal(meta[0].screenId, "screen-42");
+  await check("真实 FormData 附件顺序与 referenceMeta 角色/index 对齐，且屏间隔离", async () => {
+    const { buildDetailImageAttachments } = await import("../../src/features/upload/reference-upload.js");
+    const product = new File(["p"], "product.png", { type: "image/png" });
+    const global = new File(["g"], "global.png", { type: "image/png" });
+    const screenA = new File(["a"], "screen-a.png", { type: "image/png" });
+    const screenB = new File(["b"], "screen-b.png", { type: "image/png" });
+    const a = buildDetailImageAttachments([product], [global], [screenA, screenB], "screen-A");
+    const form = new FormData();
+    a.files.forEach((file) => form.append("image", file, file.name));
+    form.set("referenceMeta", JSON.stringify(a.referenceMeta));
+    assert.deepEqual(form.getAll("image").map((file) => file.name), ["product.png", "global.png", "screen-a.png"]);
+    assert.deepEqual(JSON.parse(form.get("referenceMeta")).map((item) => [item.role, item.index]), [
+      ["product", 0], ["reference", 1], ["screen-reference", 2]
+    ]);
+    assert.equal(JSON.parse(form.get("referenceMeta"))[2].screenId, "screen-A");
+    const b = buildDetailImageAttachments([product], [global], [screenB], "screen-B");
+    assert.equal(b.files[2].name, "screen-b.png");
+    assert.equal(b.referenceMeta[2].screenId, "screen-B");
+    assert.equal(b.files.length, 3);
   });
   await check("生图附件链路包含当前屏素材且没有静默 slice", async () => {
     const source = await readFile("src/features/detail/detail-state.js", "utf8");
     assert.match(source, /indexes\.length === 0 \? \[\]/);
     assert.match(source, /selectedScreenReferenceFiles/);
-    assert.match(source, /detailScreenReferenceMeta/);
+    assert.match(source, /buildDetailImageAttachments/);
     assert.doesNotMatch(source, /runFiles = .*\.slice\(0,\s*6\)/);
     assert.match(source, /form\.append\("image", file, file\.name\)/);
     assert.match(source, /maxInputImages/);
