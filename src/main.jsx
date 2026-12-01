@@ -287,6 +287,10 @@ function normalizeGenerationErrorMessage(error, context = {}) {
 
 
 function App() {
+  // Opt-in browser-test diagnostic; inert unless the E0 Playwright harness installs it.
+  if (typeof window !== "undefined" && window.__JY_E0_DIAGNOSTICS__) {
+    window.__JY_E0_DIAGNOSTICS__.appRenderCount = (window.__JY_E0_DIAGNOSTICS__.appRenderCount || 0) + 1;
+  }
   const [config, setConfig] = useState({ hasServerKey: false, models: DEFAULT_MODELS, defaultBaseUrl: defaultState.baseUrl });
   const [settings, setSettings] = useState(loadState);
   const [promptPresets, setPromptPresets] = useState(loadPromptPresets);
