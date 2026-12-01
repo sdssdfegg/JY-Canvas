@@ -486,3 +486,414 @@ Deferred Mock 必须能暂停/恢复 upload、release、persist；每次调用�
 - 不创建 PR，不合并。
 - D1-C2 和安装包工作继续禁止。
 - 任何后续实施必须等待项目负责人和 ChatGPT 的正式书面授权及新的完整任务书。
+
+
+---
+
+# R1 修订补充：关闭屏障、崩溃恢复、ID 事务与 restore 协调
+
+> 本节为 R1 修订，优先级高于本文原第 7、9、10、13、14 节中与本节不一致的描述。  
+> 本修订仍为设计文档，不代表实现或测试已经完成。  
+> **结论仍为 BLOCKED**：当前不能证明仓库已有跨浏览器崩溃可靠的 cleanup ledger、服务端孤儿资产枚举/回收能力，因此不能宣称孤儿资产风险已解决。
+
+## R1.1 屏幕生命周期与关闭屏障
+
+### 状态机
+
+每个 `(groupId, screenId, lifecycleToken)` 具有独立生命周期：
+
+```text
+                 delete requested
+       +--------------------------------+
+       |                                v
+   [ open ] ----------------------> [ closing ]
+       ^                                |
+       |                                | drain complete
+       | delete/persist definitively    | + screen removal persisted
+       | failed; screen still exists   v
+       +--------------------------- [ closed ]
+```
+
+- **open**：允许新事务登记。
+- **closing**：拒绝所有新事务；已登记事务继续按确定规则完成或回滚；屏幕仍属于业务快照，不能释放其当前有效资产。
+- **closed**：屏幕删除已确认持久化，ID 已退役；旧 lifecycleToken 永久失效，任何旧回调均不得提交。
+
+屏幕状态不能只存在于 React 组件局部状态。它必须在协调器中同步可见，并以 lifecycleToken 防止同一 screenId 被后续新屏复用时旧回调误写新屏。
+
+### 新事务拒绝规则
+
+每个事务在任何 await 之前，同步执行 admission：
+
+1. 验证 group 状态为 open。
+2. 验证 screen 状态为 open。
+3. 记录 operationId、screen lifecycleToken、事务类型和 Promise。
+4. 将事务登记到屏幕及分组 operation registry。
+5. 对资产事务加入该屏 FIFO 队列。
+
+任一状态不是 open，立即以明确错误拒绝；不得创建队列项、不得调用 upload API、不得创建服务端资产。
+
+### 已登记但仍在队列等待的事务
+
+屏幕转 closing 时，所有已经登记的队列项都属于 drain 集合。默认策略为**保留 FIFO 队列并执行到终态**，不静默丢弃：
+
+- 若前置事务成功，后续已登记事务在执行前再次校验 screen 状态。
+- 因屏幕已 closing，尚未开始上传的排队任务必须以 `SCREEN_CLOSING_BEFORE_START` 终止，不调用 upload API。
+- 已经开始上传的任务不得仅靠 AbortController 推断服务端未创建资产，必须等待上传响应或达到有界超时。
+- 排队任务终止也必须释放 operation registry 登记；不得留下永远无法 drain 的 pendingCount。
+
+如业务选择允许 closing 前已登记的所有任务继续上传，必须保证它们的最终资产只进入可回滚暂存状态、不会提交到即将删除的屏幕。为减少不必要上传，本设计推荐上述“等待中的任务拒绝执行，已开始任务完成/回滚”的策略。
+
+### 已开始上传的事务
+
+上传已开始时：
+
+1. 屏幕进入 closing，不再接纳新事务。
+2. 删除流程等待正在进行的 upload Promise。
+3. 上传成功返回后，必须再次验证 group open、screen open、lifecycleToken 一致。
+4. 因 screen 已 closing，上传结果不得写入业务屏幕快照；新资产进入 cleanup ledger 的待清理流程。
+5. 上传失败则保留原屏幕引用，无新增资产。
+6. 上传结果超时且无法判断服务端是否创建资产时，记录 `upload_outcome_unknown`；该屏幕删除不得假设没有新资产。必须等待服务端按 operationId 查询结果或进入人工/后台对账状态。
+
+### 屏幕删除顺序
+
+屏幕删除统一采用以下顺序：
+
+1. 同步把 screen 状态设为 closing，生成关闭 token；拒绝新事务。
+2. 等待所有已登记事务 drain；队列等待任务按规则终止，已开始上传任务完成或进入可恢复的 outcome-unknown 状态。
+3. 重新读取最新业务快照，确认屏幕仍存在且 lifecycleToken 匹配。
+4. 构造不含目标屏的 nextSnapshot，但暂不退役 screenId。
+5. 持久化 nextSnapshot。
+6. 只有在持久化明确成功后，才同步更新业务 ref/React state，并将 screenId 记录为 retired、lifecycleToken 置为 closed。
+7. 对被删除屏幕关联的资产执行全局客户端引用扫描，再进入服务端释放/对账流程。
+8. 标记 screen closed，释放队列和 operation registry 项。
+
+**关键约束：先持久化删除，再退役 ID。** 不允许先调用 `retireDetailScreenId` 再持久化。
+
+### 删除持久化三种结果
+
+| 持久化结果 | 屏幕业务状态 | screenId | 资产处理 |
+|---|---|---|---|
+| 明确成功 | 从最新快照移除 | 之后退役 | 之后扫描引用，绝不提前释放 |
+| 明确失败且可确认旧快照仍在 | 屏幕保留；closing 回滚为 open | 不退役 | 原资产继续保留 |
+| 结果不确定（写入抛错但存储状态未知） | 保持 closing，不允许新操作 | 不退役 | 不释放；读取持久化存储并按删除标记/版本核对，无法确认则 BLOCKED |
+
+删除持久化成功但进程在更新 ID registry 前崩溃时，启动 restore 必须以持久化业务快照为权威：若屏幕已不存在，则将该 screenId 恢复为 retired；若屏幕仍存在，则不得退役。不能依赖内存中的上次状态。
+
+### 删除失败如何恢复
+
+只有明确证明持久化旧快照仍在、删除没有生效时，才允许 closing → open。若结果不确定，保持 closing 并显示可恢复错误；禁止为了恢复可操作性而盲目 reopen。屏幕状态和 ID registry 必须从同一持久化版本/删除事务记录重建。
+
+## R1.2 screenId 退役事务
+
+### ID 状态
+
+```text
+active -> delete_pending -> retired
+              |
+              +-- confirmed persist failure --> active
+              |
+              +-- uncertain persist result --> delete_pending (BLOCKED)
+```
+
+`delete_pending` 是事务状态，不是永久退役。生成新 ID 时不能复用 active、delete_pending 或 retired 集合中的 ID。
+
+### 持久化结构要求
+
+屏幕删除应在同一业务快照事务中持久化：
+
+- 删除后的 groups/prompts/parkedPrompts。
+- `screenDeletionTransactions[operationId]`：groupId、screenId、lifecycleToken、snapshotRevision、状态（pending/committed/aborted）、创建时间。
+- ID tombstone（仅在删除提交成功后生效），或可从持久化屏幕快照确定性重建的 retired ID 记录。
+
+若当前 storage 格式不支持原子保存业务快照和删除事务记录，必须先设计可恢复的双槽/版本化提交协议；不能假设多个 localStorage key 写入天然原子。
+
+### 三种结果
+
+1. **明确成功**：删除快照及 committed deletion transaction 已持久化；再更新内存并退役 ID。
+2. **明确失败**：确认旧 revision 仍为 current；将事务标为 aborted，恢复 screen open，不退役 ID。
+3. **结果不确定**：不退役、不 reopen；从持久化快照和 transaction journal 对账。无法确定 current revision 时 BLOCKED。
+
+### ID Deferred 测试
+
+- 初始：screen-7 存在，ID active，revision=R7。
+- 顺序：发起删除；screen 进入 closing；暂停 persist。
+- 成功分支：恢复 persist 成功；确认删除快照 R8 已落盘；随后退役 ID；最终 screen 不存在、ID retired。
+- 失败分支：persist reject，并由 mock 证明当前仍是 R7；恢复 screen open，ID 仍 active。
+- 不确定分支：persist reject，但 mock 不提供当前 revision；保持 closing、ID 不退役、不释放资产，结果 BLOCKED。
+- 不变量：任何时刻都不允许“屏幕仍存在但 ID 已永久退役”；也不允许“屏幕已删除但旧生命周期回调能创建同 ID 屏幕”。
+
+## R1.3 孤儿资产与进程崩溃恢复
+
+### 两类引用不可混为一谈
+
+**客户端业务引用**：应用持久化快照中 prompts、parkedPrompts、正在运行事务及 cleanup ledger 对 assetId 的引用。它回答“业务是否仍需要这个资产”。
+
+**服务端 references**：资产服务端索引/关系表中的 scope、owner、groupId、screenId、assetId 等引用。它回答“服务端当前认为哪些业务对象引用该资产”。
+
+客户端引用集合不能代替服务端 references；客户端判定无引用，也不能直接证明服务端无其他引用。反过来，服务端 references 为空也不能证明客户端尚未持久化的上传结果不会在恢复时重新引用该资产。
+
+### 必须覆盖的崩溃窗口
+
+| 崩溃窗口 | 客户端可见状态 | 服务端可能状态 | 恢复要求 |
+|---|---|---|---|
+| 上传成功，业务状态尚未持久化 | 无新业务引用 | 已创建 asset，可能无 reference | 通过 operationId 查询上传结果并登记待清理；不能遗失 assetId |
+| 上传成功后浏览器崩溃 | 可能没有内存 operation | asset 已创建；客户端 journal 可能未写 | 服务端必须可按 operationId 枚举/查询未完成上传 |
+| 回滚 release 失败 | 旧业务快照仍有效 | 新 asset 可能仍存在 | 持久化清理任务，后台重试 |
+| cleanup ledger 写入失败 | 旧快照有效，但新 asset 无本地清理记录 | 孤儿 asset 可能存在 | 必须依赖上传前已存在的服务端 operation journal，或同步持久化协议；否则 BLOCKED |
+| 页面重启 | 从业务快照和 journal 恢复 | references/asset index 在服务端 | 恢复 ledger，逐条幂等查询/释放/标记 retained |
+| 服务端资产长期无人引用 | 客户端可能已丢失所有线索 | asset/index 仍存在 | 服务端定期 reconciliation 扫描和安全回收 |
+
+### 必须新增或确认的服务端能力
+
+当前报告核查范围中能看到资产创建、attach、release 路径，但**尚未证实**服务端具备以下能力；不得把现有 create/attach/release API 推定为具备这些能力：
+
+1. **持久化 operation journal**：上传请求到达服务端时，先记录 operationId；asset 创建结果、assetId、scope 和状态可按 operationId 查询。
+2. **幂等上传/释放**：相同 operationId 重试不创建重复资产；释放使用唯一 releaseOperationId，重复调用安全。
+3. **服务端 reference 查询**：按 assetId 查询完整 references，返回引用主体和 scope。
+4. **孤儿候选枚举**：分页列出超过安全保留期、无 references、无进行中 operation 的资产。
+5. **安全回收协议**：服务端再次检查 references 和 operation 状态后才删除；采用 tombstone/quarantine 保留期，避免并发 attach 与 GC 竞态。
+6. **结果对账**：提供 upload operation 状态（pending/succeeded/failed/unknown）和 release 状态（pending/retained/released/failed）。
+7. **审计日志**：记录 assetId、scope、groupId、screenId、operationId、创建/attach/release 时间及结果。
+
+推荐服务端回收流程：
+
+```text
+enumerate stale candidates
+        |
+        v
+mark candidate quarantined (not deleted)
+        |
+        v
+recheck references + active operations
+        |
+   +----+----+
+   |         |
+ referenced  no references and no active op
+   |         |
+ retain      wait quarantine TTL, recheck
+             |
+             v
+          release/delete
+             |
+             v
+       record released tombstone
+```
+
+在服务端没有完整枚举、引用复核和 operation journal 前，客户端只能管理自己已知的待清理资产，无法可靠发现浏览器崩溃造成的未知孤儿资产。因此本问题标记 **BLOCKED**，不宣称孤儿资产风险已解决。
+
+## R1.4 cleanup ledger 可靠性
+
+### 权威存储位置
+
+推荐由服务端持久化 cleanup ledger 作为跨浏览器崩溃的权威记录；客户端 IndexedDB 只作为本地恢复缓存，不能作为唯一记录。localStorage 不适合承担高并发、跨标签页和崩溃恢复事务日志。
+
+每条记录至少包括：
+
+- operationId（唯一且幂等）。
+- assetId（允许 upload outcome unknown 时为空，后续对账补齐）。
+- scope。
+- groupId。
+- screenId。
+- lifecycleToken。
+- action（rollback-upload / release-old / release-deleted-screen / reconcile）。
+- status：pending / retrying / retained / released / failed / outcome_unknown。
+- createdAt / updatedAt / retryCount / nextRetryAt / lastError。
+- releaseOperationId。
+- sourceSnapshotRevision。
+
+### 写入顺序
+
+要避免“上传成功但 ledger 尚未写入，浏览器就崩溃”的窗口，必须采用以下服务端协议：
+
+1. 客户端在发起上传前生成 operationId。
+2. 服务端先持久化 upload operation journal（状态 pending）。
+3. 服务端创建 asset 后，在同一服务端事务中把 assetId 和 succeeded 写入 journal。
+4. 客户端收到响应后才尝试业务快照提交。
+5. 若业务快照提交失败，客户端请求服务端把 operation 标记为 cleanup pending；服务端写入 cleanup ledger。
+6. 若客户端在第 3、4、5 步之间崩溃，服务端 reconciliation 通过 upload journal 找出“上传成功但没有业务 attach/commit”的资产，转入 cleanup pending。
+7. release 通过 releaseOperationId 幂等执行；服务端回报 released/retained/failed。
+
+注意：仅在上传完成后由客户端写 IndexedDB/localStorage ledger 不能封闭浏览器崩溃窗口。必须由服务端 upload journal 兜底。
+
+### ledger 写入失败
+
+- 服务端 journal 写入失败：上传 API 必须失败关闭，不得继续创建 asset。
+- cleanup 状态更新失败：保留原 upload journal succeeded 状态，后台 reconciler 必须能识别“未 attach/未业务提交”的过期 operation 并重新尝试登记。
+- 客户端 IndexedDB 缓存写入失败：不得影响服务端权威 journal；记录本地诊断并继续从服务端恢复。
+- 服务端 journal 和 cleanup ledger 都不可用：禁止执行可能产生孤儿资产的上传/替换事务，标记 BLOCKED。
+- 不允许只 console.error 后继续；也不允许清除唯一 assetId 记录。
+
+### 页面重启恢复
+
+启动阶段先加载业务快照，再从服务端按当前用户/租户查询未完成 operation 和 cleanup tasks：
+
+- pending/retrying：按幂等 operationId 重试或查询。
+- retained：说明服务端确认仍有引用，不再重试删除；等待引用变化后的重新评估。
+- released：终态，记录 tombstone，重复释放不得再执行破坏性操作。
+- failed：保留错误、退避重试或转人工处理，不静默删除记录。
+- outcome_unknown：先查询 operation 状态，不能直接发起新上传或 release。
+- 过期但无本地业务引用的 succeeded upload：进入服务端 reconciliation，不直接从客户端猜测释放。
+
+### 重复释放保护
+
+releaseOperationId 必须稳定地关联同一条 cleanup ledger 任务；服务端按该 ID 幂等处理。released 是不可逆终态；retained 不是 released，也不是失败。若同一 assetId 有多个 scope references，必须按 scope 处理并由服务端确认是否仍 retained。
+
+**当前状态：BLOCKED。** 仓库现有能力是否支持上述服务端 journal、ledger、查询、GC 与幂等协议尚未被证实。没有这些能力或等价可靠机制，不能通过本项验收。
+
+## R1.5 restore 并发保护
+
+### 原则
+
+restore 是“补齐恢复所需资产字段”的协调事务，不是把旧快照整体覆盖回当前 UI。restore 开始时可读取持久化数据作为恢复候选，但不得把它当作最终写入快照。
+
+restore 必须先登记 operationId 和目标 group/screen lifecycleToken；按目标屏进入协调器。恢复网络/服务端查询期间，用户编辑仍可即时提交。
+
+### 与五类操作并发
+
+| 并发操作 | 处理规则 |
+|---|---|
+| 修改提示词 | 用户新 baseText/prompt.text 优先；restore 只补 assetRefs/file 元数据 |
+| 修改七维设置 | 用户最新 overrides 优先；restore 不回写旧 overrides |
+| 替换参考图 | 同屏资产队列排序；restore 若先登记则先恢复，替换随后执行；替换先登记则 restore 重新读取替换结果并不得覆盖 |
+| 删除屏幕 | screen 进入 closing 后 restore 不得提交；已开始的 restore 结果进入 cleanup/reconciliation；删除等待 restore drain |
+| 删除分组 | group 进入 closing 后拒绝新的 restore；已登记 restore drain 后删除；restore 不得重建 group |
+
+### restore 合并算法
+
+1. 从持久化快照生成恢复候选，仅提取可恢复的资产元数据和 assetRefs。
+2. 为每个目标屏记录 lifecycleToken 和 restore operationId。
+3. 进行必要的服务端资产验证/下载/attach。
+4. 完成后重新读取最新 `detailGroupsRef.current`。
+5. 验证 group/screen 仍存在、状态仍 open、lifecycleToken 未变化。
+6. 仅将恢复确认需要的资产字段合并到最新 screenReference；不得覆盖 baseText、overrides、prompt.text、用户最新选择的 assetRefs。
+7. 若用户期间已替换资产，restore 候选不再自动覆盖；旧候选若无引用则进入 cleanup ledger。
+8. 持久化成功后提交 ref/React。
+9. 屏幕/分组已 closing 或 closed 时不得提交；恢复得到的资产进入服务端清理/对账。
+
+若恢复逻辑无法区分“需要补回的历史资产”和“用户刚刚替换的新资产”，则该屏 restore 必须暂停并要求更强的 revision/asset generation 标识，不能按 last-write-wins 覆盖。
+
+### Restore Deferred 测试
+
+- 初始：持久化快照 prompt=旧文案、overrides=O1、assetRefs=[A]；当前 UI prompt=用户新文案、overrides=O2、assetRefs=[B]。
+- 顺序：启动 restore R，暂停 restore asset lookup；用户修改 prompt/overrides；恢复 R。
+- 预期：prompt=用户新文案、overrides=O2、assetRefs 仍为 [B]；restore 不得将 A 覆盖 B。
+- 上传/替换并发：暂停 restore R；启动替换 S 并按屏级队列完成 S->C；恢复 R；R 重新读取最新状态，不得回写 A。
+- 删除屏幕并发：暂停 R；请求删除屏幕并进入 closing；恢复 R；R 不得提交，恢复产生的临时资产进入 cleanup；删除 drain 后完成。
+- 删除分组并发：暂停 R；请求删除分组并进入 closing；R 结束或回滚后删除才能提交；不得重新创建分组。
+- 每个场景都记录 restore、upload、persist、release 调用顺序及最终引用集合。
+
+## R1.6 新增 Deferred Mock 场景矩阵
+
+所有测试必须使用可控 Promise gate，不得使用任意 sleep。Mock 至少提供：
+
+- `pause(kind, operationId)`
+- `waitFor(kind, operationId)`
+- `resolve(kind, operationId, value)`
+- `reject(kind, operationId, error)`
+- `readPersistedRevision()`
+- `readServerOperation(operationId)`
+- `uploadLog()` / `restoreLog()` / `persistLog()` / `releaseLog()`
+- `clientReferences()` / `serverReferences()` / `cleanupLedger()`
+
+### R1-T01：队列等待任务遇到屏幕删除
+
+- 初始：screen-1=open，assetRefs=[old]。
+- 操作顺序：启动替换 A 并暂停 upload；登记替换 B，使 B 在 A 后排队；请求删除 screen-1，状态变 closing。
+- 暂停点：A 的 upload；B 尚未开始。
+- 恢复点：resolve A upload；A 看到 screen closing，不提交并把新资产 A 登记 cleanup；B 在执行前发现 closing，拒绝且不调用 upload。
+- 最终状态：屏幕删除快照持久化成功，screen=closed，不存在 screen-1。
+- 资产引用：业务快照不再引用 old/A/B；B 不存在服务端 asset；A 在服务端 ledger 为 pending/released。
+- 释放记录：old 只有在服务端确认无其他 references 后释放；A 通过幂等 cleanup 释放；B 无 release。
+- 不变量：closing 后等待队列项不能启动网络上传；旧生命周期不能复活屏幕。
+
+### R1-T02：正在上传任务遇到屏幕删除
+
+- 初始：screen-1=open，assetRefs=[old]。
+- 操作顺序：启动 A；确认 upload API 已被调用并暂停服务端响应；请求删除 screen-1。
+- 暂停点：upload 已开始，服务端 operation journal=pending。
+- 恢复点：服务端返回 asset-A；A 检测 closing，不提交业务快照；将 A 转 cleanup pending；删除等待 A 进入可确认终态后继续。
+- 最终状态：screen=closed，业务快照不含 screen-1。
+- 资产引用：客户端业务引用不含 A；服务端 references 不含 A 的有效业务引用；cleanup ledger 持有 A。
+- 释放记录：A 释放成功或保持 pending/retained；old 经全局 references 复核后释放。
+- 不变量：已开始上传不能被当作“取消即不存在”；删除完成前必须有可恢复的上传结果记录。
+
+### R1-T03：屏幕删除持久化成功/失败/不确定与 ID 退役
+
+- 初始：screen-7 存在，ID active，revision=R7。
+- 操作顺序：屏幕 closing、drain 完成、发起 persist。
+- 暂停点：persist。
+- 成功恢复：persist 返回 R8；之后更新 ref、退役 ID；最终 screen absent、ID retired。
+- 失败恢复：persist reject 且 mock 确认 R7 仍为 current；screen open、ID active。
+- 不确定恢复：persist reject 且无法读取 current revision；screen 保持 closing、ID 不退役、资产不释放。
+- 资产引用：成功分支按 R8 的全局引用扫描；失败/不确定分支保留旧屏幕引用。
+- 不变量：不允许 screen exists + ID retired；不允许 persist unknown 时提前退役或释放。
+
+### R1-T04：restore 与提示词/七维编辑并发
+
+- 初始：恢复候选 prompt=old、overrides=O1、assetRefs=[A]；当前 UI prompt=user-new、overrides=O2、assetRefs=[B]。
+- 操作顺序：启动 restore R 并暂停 lookup；用户分别修改 prompt 和 overrides 并持久化；恢复 R。
+- 最终状态：prompt=user-new、overrides=O2、assetRefs=[B]。
+- 资产引用：A 不得覆盖 B；若 A 已被恢复动作临时创建，则登记 cleanup。
+- 释放记录：只有 A 无任何客户端/服务端 references 后才释放；B 不释放。
+- 不变量：restore 只能合并恢复所需资产字段。
+
+### R1-T05：restore 与替换参考图并发
+
+- 初始：当前 assetRefs=[B]，restore 候选为 A。
+- 操作顺序：启动 restore 并暂停；替换事务 S 入队并提交 C；恢复 restore。
+- 最终状态：assetRefs=[C]。
+- 资产引用：C 保持业务引用；A/B 依全局引用判断。
+- 释放记录：不得释放 C；A 仅在无引用后清理。
+- 不变量：restore 不得覆盖更新的同屏资产 generation。
+
+### R1-T06：restore 与屏幕/分组删除并发
+
+- 初始：group-A/screen-1=open，restore R 已登记并暂停。
+- 操作顺序：请求删除屏幕或分组，设置 closing；恢复 R。
+- 最终状态：目标屏/分组删除成功后不存在；restore 不得重建。
+- 资产引用：R 产生的临时资产不进入已删除业务对象，进入 cleanup ledger。
+- 释放记录：由服务端 reference scan 决定，不能按客户端局部快照直接删。
+- 不变量：closing/closed 对 restore 同样生效；删除等待已登记 restore drain。
+
+### R1-T07：cleanup ledger 写入失败与浏览器崩溃恢复
+
+- 初始：服务端 upload journal 已记录 operationId=A，状态 pending。
+- 操作顺序：上传成功，服务端 journal 写入 asset-A；业务 persist 失败；客户端 cleanup ledger 更新失败；模拟浏览器进程退出。
+- 暂停点：cleanup ledger update reject。
+- 恢复点：新页面启动，向服务端查询 operationId=A；reconciler 发现 succeeded 但未 attach/commit，创建 cleanup pending。
+- 最终状态：业务快照仍引用 old；服务端 cleanup ledger 有 asset-A 和 scope 元数据。
+- 释放记录：releaseOperationId 幂等；成功后 status=released；重复恢复不重复破坏性释放。
+- 不变量：客户端 ledger 写入失败不能丢失唯一 assetId；服务端 journal 不可用时上传必须失败关闭。
+
+### R1-T08：服务端 retained/released/pending/failed 状态
+
+- 初始：asset-X 被另一个有效 scope 引用；cleanup task 已登记。
+- 操作顺序：执行 release，服务端返回 retained；移除最后一个有效 reference 后再次 reconcile；暂停并重试 release。
+- 最终状态：第一次 retained；第二次 released；服务端 tombstone 保存 releaseOperationId。
+- 资产引用：第一次 serverReferences 非空；第二次为空。
+- 释放记录：第一次不得标记 released；第二次可标记 released。
+- 不变量：retained、released、pending、failed 是不同状态；重复释放幂等。
+
+## R1.7 修订后的验收阻断
+
+本轮报告修订可把客户端屏幕/分组协调、ID 事务和 restore 合并规则定义清楚，但以下服务端能力没有经过代码或运行证据验证：
+
+- 上传前/上传时持久化 operation journal。
+- 按 operationId 查询上传结果。
+- 服务端权威 cleanup ledger。
+- 幂等 releaseOperationId。
+- 完整 assetId references 查询。
+- 孤儿候选枚举、隔离期、二次引用复核和安全 GC。
+- cleanup journal/业务提交跨崩溃对账。
+
+因此：
+
+1. 屏幕关闭屏障、ID 退役事务和 restore 规则：设计完成，仍需实施测试验证。
+2. 孤儿资产可靠发现与回收：**BLOCKED，依赖新增或确认服务端能力**。
+3. cleanup ledger 跨崩溃可靠性：**BLOCKED，不能用客户端 localStorage/IndexedDB 单独替代服务端 journal**。
+4. 本文所有 Deferred Mock 场景是待实现测试规格，不是已执行测试，不得报告 PASS。
+5. 在服务端能力未得到证实前，不得授权把“孤儿资产风险已解决”作为验收结论。
+
+## R1.8 本轮变更边界与停止点
+
+本轮只修订本 Markdown 文档。未执行任何业务代码、测试代码、配置文件或工作流修改；未执行测试；不创建 PR；不合并；不开始 A/B/C/D、D1-C2 或安装包工作。修订完成后立即停止，等待项目负责人和 ChatGPT 独立审查。
