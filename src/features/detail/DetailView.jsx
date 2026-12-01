@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { SCREEN_REFERENCE_DIMENSIONS, normalizeScreenReference } from "./detail-screen-reference.mjs";
 import { Loader2, Download, CheckSquare, Square, X, RotateCcw, Copy, Sparkles, Plus, Play, Save, FolderOpen, BookOpen, Settings, FileText } from "lucide-react";
 import { StableTextarea } from "../../shared/ui/stable-textarea.jsx";
 import { DetailUploadZone } from "../../shared/ui/detail-upload-zone";
@@ -89,6 +90,10 @@ export function DetailView({
     removeDetailScreen,
     toggleDetailPromptAndSync,
     updateDetailPrompt,
+    uploadScreenReference,
+    removeScreenReference,
+    updateScreenReference,
+    updateScreenPromptText,
     generateDetailPrompt,
     generateDetailGroup,
     downloadDetailGroup,
@@ -100,6 +105,20 @@ export function DetailView({
   // V215 P1：分组重命名的本地编辑态（双击组名进入，内联输入）。
   const [editingGroupId, setEditingGroupId] = useState("");
   const [editNameDraft, setEditNameDraft] = useState("");
+  const [screenReferenceEditor, setScreenReferenceEditor] = useState(null);
+  const [screenReferenceDraft, setScreenReferenceDraft] = useState(null);
+  const [screenReferencePreview, setScreenReferencePreview] = useState("");
+  const editingScreenPrompt = screenReferenceEditor && activeDetailGroup
+    ? [...(activeDetailGroup.prompts || []), ...(activeDetailGroup.parkedPrompts || [])].find((prompt) => prompt.screen === screenReferenceEditor.screen)
+    : null;
+  const editingScreenReference = normalizeScreenReference(editingScreenPrompt?.screenReference);
+  useEffect(() => {
+    const file = editingScreenPrompt?.screenReference?.file;
+    if (!file) { setScreenReferencePreview(""); return undefined; }
+    const url = URL.createObjectURL(file);
+    setScreenReferencePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [editingScreenPrompt?.screenReference?.file]);
 
   function groupTabName(group, index) {
     return group.name || `分组 #${detailGroups.length - index}`;
@@ -119,6 +138,18 @@ export function DetailView({
   function cancelRename() {
     setEditingGroupId("");
     setEditNameDraft("");
+  }
+
+  function openScreenReferenceEditor(prompt) {
+    setScreenReferenceDraft({ ...normalizeScreenReference(prompt.screenReference).overrides });
+    setScreenReferenceEditor({ groupId: activeDetailGroup.id, screen: prompt.screen });
+  }
+
+  function saveScreenReferenceSettings() {
+    if (!screenReferenceEditor || !screenReferenceDraft) return;
+    updateScreenReference(screenReferenceEditor.groupId, screenReferenceEditor.screen, screenReferenceDraft);
+    setScreenReferenceEditor(null);
+    setScreenReferenceDraft(null);
   }
 
   function requestDeleteGroup(group, index) {
@@ -540,8 +571,17 @@ export function DetailView({
                           {prompt.referenceStrategy && <small>{prompt.referenceStrategy}</small>}
                           <StableTextarea
                             value={prompt.text}
-                            onChange={(event) => updateDetailPrompt(activeDetailGroup.id, prompt.screen, { text: event.target.value })}
+                            onChange={(event) => updateScreenPromptText(activeDetailGroup.id, prompt.screen, event.target.value)}
                           />
+                          {activeDetailGroup.kind !== "manual" && (
+                            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
+                              <button type="button" className="detailScreenReferenceTrigger"
+                                onClick={() => openScreenReferenceEditor(prompt)}
+                                style={{ border: "1px solid var(--border, #d8dce3)", borderRadius: 6, padding: "5px 9px", background: "transparent", color: "var(--text-secondary, inherit)", fontSize: 12, cursor: "pointer" }}>
+                                参考{prompt.screenReference?.assetRefs?.length ? " · 已设置" : ""}
+                              </button>
+                            </div>
+                          )}
                           <div className="detailPromptActions">
                             <Button size="sm" type="button" onClick={() => void copyText(prompt.text, `第${screenIndex + 1}屏提示词已复制`)}>
                               <Copy size={14} />
@@ -571,6 +611,53 @@ export function DetailView({
                       ))}
                     </div>
                   </section>
+
+                  {screenReferenceEditor && editingScreenPrompt && activeDetailGroup.kind !== "manual" && (
+                    <div role="dialog" aria-modal="true" aria-label="单屏视觉参考设置"
+                      style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,.48)", display: "grid", placeItems: "center", padding: 20 }}>
+                      <div style={{ width: "min(560px, 100%)", maxHeight: "90vh", overflow: "auto", background: "var(--panel, #fff)", color: "var(--text, #20242b)", border: "1px solid var(--border, #d8dce3)", borderRadius: 12, padding: 18, boxShadow: "0 18px 60px rgba(0,0,0,.22)" }}>
+                        <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                          <strong>第{screenReferenceEditor.screen}屏 · 视觉参考</strong>
+                          <button type="button" aria-label="关闭" onClick={() => { setScreenReferenceEditor(null); setScreenReferenceDraft(null); }} style={{ border: 0, background: "transparent", cursor: "pointer" }}><X size={17} /></button>
+                        </header>
+                        <p style={{ fontSize: 12, lineHeight: 1.6, opacity: .8 }}>
+                          单屏参考图只指导当前屏。勾选的维度由本屏参考图指导；未勾选的维度继续继承左侧全局参考图。
+                        </p>
+                        {editingScreenReference.assetRefs.length > 0 ? (
+                          <div style={{ display: "flex", gap: 12, alignItems: "flex-start", margin: "12px 0" }}>
+                            {screenReferencePreview ? <img src={screenReferencePreview} alt="当前屏参考图" style={{ width: 132, height: 132, objectFit: "contain", borderRadius: 8, border: "1px solid var(--border, #ddd)" }} /> : <div style={{ width: 132, height: 132, display: "grid", placeItems: "center" }}>参考图已保存</div>}
+                            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                              <label style={{ cursor: "pointer", border: "1px solid var(--border, #ddd)", padding: "7px 10px", borderRadius: 6, fontSize: 12 }}>
+                                替换参考图
+                                <input type="file" accept="image/*" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadScreenReference(screenReferenceEditor.groupId, screenReferenceEditor.screen, file); event.target.value = ""; }} />
+                              </label>
+                              <button type="button" onClick={() => removeScreenReference(screenReferenceEditor.groupId, screenReferenceEditor.screen)} style={{ border: "1px solid var(--border, #ddd)", background: "transparent", padding: "7px 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>删除参考图</button>
+                            </div>
+                          </div>
+                        ) : (
+                          <label style={{ display: "inline-flex", cursor: "pointer", border: "1px dashed var(--border, #bbb)", padding: "12px 14px", borderRadius: 8, margin: "8px 0 12px", fontSize: 13 }}>
+                            上传单屏参考图
+                            <input type="file" accept="image/*" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadScreenReference(screenReferenceEditor.groupId, screenReferenceEditor.screen, file); event.target.value = ""; }} />
+                          </label>
+                        )}
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 14px", margin: "10px 0 16px" }}>
+                          {SCREEN_REFERENCE_DIMENSIONS.map(({ key, label }) => (
+                            <label key={key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, cursor: "pointer" }}>
+                              <input type="checkbox" checked={Boolean(screenReferenceDraft?.[key])} onChange={(event) => setScreenReferenceDraft((current) => ({ ...current, [key]: event.target.checked }))} />
+                              <span>{label}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <div style={{ fontSize: 12, lineHeight: 1.6, opacity: .75, marginBottom: 14 }}>
+                          当前屏参考图默认只影响构图、排版层级和内容组织。场景、配色、整体风格与布光未勾选时，继续继承全局参考。
+                        </div>
+                        <footer style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                          <button type="button" onClick={() => { setScreenReferenceEditor(null); setScreenReferenceDraft(null); }} style={{ padding: "7px 13px", border: "1px solid var(--border, #ddd)", background: "transparent", borderRadius: 6, cursor: "pointer" }}>关闭</button>
+                          <button type="button" onClick={saveScreenReferenceSettings} style={{ padding: "7px 13px", border: 0, background: "var(--accent, #2878d0)", color: "#fff", borderRadius: 6, cursor: "pointer" }}>保存设置</button>
+                        </footer>
+                      </div>
+                    </div>
+                  )}
 
                   {activeDetailResults.length > 0 && (
                     <section className="detailImageSection">
