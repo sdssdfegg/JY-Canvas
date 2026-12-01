@@ -41,8 +41,11 @@ jobs:
         shell: bash
         continue-on-error: true
         run: |
+          set +e
           npm ci
-          echo "npm ci exit code: $?"
+          code=$?
+          echo "npm ci exit code: $code"
+          exit 0
 
       - name: Run isolated node:sqlite capability probe
         shell: pwsh
