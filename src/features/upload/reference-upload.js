@@ -338,6 +338,20 @@ export function detailScreenReferenceMeta(files, startIndex = 0, screenId = "") 
   }));
 }
 
+export function buildDetailImageAttachments(productFiles = [], globalReferenceFiles = [], screenReferenceFiles = [], screenId = "") {
+  const products = Array.isArray(productFiles) ? productFiles : [];
+  const globals = Array.isArray(globalReferenceFiles) ? globalReferenceFiles : [];
+  const screens = Array.isArray(screenReferenceFiles) ? screenReferenceFiles.slice(0, 1) : [];
+  return {
+    files: [...products, ...globals, ...screens],
+    referenceMeta: [
+      ...referenceMetaFromFiles(products, "product", 0),
+      ...referenceMetaFromFiles(globals, "reference", products.length),
+      ...detailScreenReferenceMeta(screens, products.length + globals.length, screenId)
+    ]
+  };
+}
+
 export async function compressImageForChannel(file, options = {}) {
   const forceJpeg = Boolean(options.forceJpeg);
   if (!file || (!forceJpeg && file.size <= CHANNEL_UPLOAD_LIMIT_BYTES)) {
