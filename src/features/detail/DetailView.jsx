@@ -151,6 +151,12 @@ export function DetailView({
     setScreenReferenceDraft(null);
   }
 
+  function deleteScreenReferenceFromEditor() {
+    if (!screenReferenceEditor) return;
+    removeScreenReference(screenReferenceEditor.groupId, screenReferenceEditor.screen);
+    setScreenReferenceDraft({ ...normalizeScreenReference().overrides });
+  }
+
   function requestDeleteGroup(group, index) {
     if (group.prompts.some((prompt) => prompt.status === "running")) return;
     const name = groupTabName(group, index);
@@ -630,7 +636,7 @@ export function DetailView({
                                 替换参考图
                                 <input type="file" accept="image/*" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadScreenReference(screenReferenceEditor.groupId, screenReferenceEditor.screen, file); event.target.value = ""; }} />
                               </label>
-                              <button type="button" onClick={() => removeScreenReference(screenReferenceEditor.groupId, screenReferenceEditor.screen)} style={{ border: "1px solid var(--border, #ddd)", background: "transparent", padding: "7px 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>删除参考图</button>
+                              <button type="button" onClick={deleteScreenReferenceFromEditor} style={{ border: "1px solid var(--border, #ddd)", background: "transparent", padding: "7px 10px", borderRadius: 6, cursor: "pointer", fontSize: 12 }}>删除参考图</button>
                             </div>
                           </div>
                         ) : (
