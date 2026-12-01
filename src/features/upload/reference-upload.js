@@ -331,6 +331,13 @@ export function referenceMetaFromFiles(files, role = "reference", startIndex = 0
   }));
 }
 
+export function detailScreenReferenceMeta(files, startIndex = 0, screenId = "") {
+  return referenceMetaFromFiles(files, "screen-reference", startIndex).map((item) => ({
+    ...item,
+    screenId: String(screenId)
+  }));
+}
+
 export async function compressImageForChannel(file, options = {}) {
   const forceJpeg = Boolean(options.forceJpeg);
   if (!file || (!forceJpeg && file.size <= CHANNEL_UPLOAD_LIMIT_BYTES)) {
