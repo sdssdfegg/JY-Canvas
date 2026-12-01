@@ -106,6 +106,20 @@ try {
     assert.equal(valid.status, 200);
     assert.deepEqual(Buffer.from(await valid.arrayBuffer()), bytes);
   });
+  await check("刷新恢复 helper 使用屏级身份查询并重建 File", async () => {
+    const nativeFetch = globalThis.fetch;
+    globalThis.window = { setTimeout, clearTimeout };
+    globalThis.fetch = (input, options) => nativeFetch(new URL(String(input), base), options);
+    try {
+      const { restoreDetailAssetFile } = await import("../../src/features/detail/detail-asset-persistence.mjs");
+      const file = await restoreDetailAssetFile(owned.payload.assets[0]);
+      assert.ok(file instanceof File);
+      assert.equal(file.name, "screen.png");
+      assert.deepEqual(Buffer.from(await file.arrayBuffer()), bytes);
+    } finally {
+      globalThis.fetch = nativeFetch;
+    }
+  });
   await check("screen-reference 不能跨屏 attach", async () => {
     const response = await fetch(base + "/api/detail-assets/attach", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -135,7 +149,7 @@ try {
       body: JSON.stringify({ assetIds: [ownedId], scope: "screen", groupId: "group-A", screenId: "other" })
     });
     assert.equal(response.status, 400);
-    assert.ok((await readDetailAsset(ownedId)).buffer.length > 0);
+    assert.ok((await readDetailAsset(ownedId, { groupId: "group-A", screenId: "screen-42" })).buffer.length > 0);
   });
   await check("精确屏级 release 才删除最后引用", async () => {
     const result = await releaseDetailAssets([ownedId], { scope: "screen", groupId: "group-A", screenId: "screen-42" });
