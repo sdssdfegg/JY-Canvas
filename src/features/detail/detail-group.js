@@ -378,7 +378,7 @@ export function sanitizeDetailGroupsForStorage(groups) {
           ...(sourcePrompt.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(sourcePrompt.screenReference) } : {})
         };
       }),
-      parkedPrompts: (source.parkedPrompts || []).map((prompt) => {
+      ...(Array.isArray(source.parkedPrompts) ? { parkedPrompts: source.parkedPrompts.map((prompt) => {
         const sourcePrompt = prompt || {};
         const nextPrompt = {};
         DETAIL_PROMPT_STORAGE_KEYS.forEach((key) => {
@@ -389,7 +389,7 @@ export function sanitizeDetailGroupsForStorage(groups) {
           results: (sourcePrompt.results || []).map(sanitizeDetailResultForStorage),
           ...(sourcePrompt.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(sourcePrompt.screenReference) } : {})
         };
-      })
+      }) } : {})
     };
   }).slice(0, 20);
 }
@@ -420,7 +420,7 @@ export function loadDetailGroups() {
         source: "detail-main"
       }))
     })),
-    parkedPrompts: (group?.parkedPrompts || []).map((prompt, promptIndex) => ({
+    ...(Array.isArray(group?.parkedPrompts) ? { parkedPrompts: group.parkedPrompts.map((prompt, promptIndex) => ({
       ...prompt,
       ...(prompt?.screenReference ? { screenReference: sanitizeScreenReferenceForStorage(prompt.screenReference) } : {}),
       results: (prompt?.results || []).map((result, resultIndex) => ({
@@ -429,7 +429,7 @@ export function loadDetailGroups() {
         image: sanitizeStoredImage(result?.image),
         source: "detail-main"
       }))
-    }))
+    })) } : {})
   })).filter((group) => group.prompts.length > 0).slice(0, 20);
 }
 
