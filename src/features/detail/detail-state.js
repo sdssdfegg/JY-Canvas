@@ -262,6 +262,10 @@ export function useDetailState({
   // 恢复当前草稿与 AI 分组的持久化素材；资产生命周期逻辑集中在 detail-asset-persistence。
   useEffect(() => {
     let cancelled = false;
+    // Opt-in browser-test diagnostic; does not alter restore behavior.
+    if (typeof window !== "undefined" && window.__JY_E0_DIAGNOSTICS__) {
+      window.__JY_E0_DIAGNOSTICS__.restoreEffectCount = (window.__JY_E0_DIAGNOSTICS__.restoreEffectCount || 0) + 1;
+    }
     void detailAssetActions.restore(() => cancelled);
     return () => { cancelled = true; };
   }, [detailAssetActions, addEvent]);
