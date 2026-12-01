@@ -85,7 +85,7 @@ try {
   await page.screenshot({path:path.join(artifactDir,"main-page.png"),fullPage:true});
   record("首屏 React 更新深度错误检查",!report.consoleErrors.some(e=>e.text.includes("Maximum update depth exceeded")),"consoleErrors="+report.consoleErrors.length);
   const prompt=page.locator("textarea.promptBox").first();
-  const before=await prompt.evaluate(el=>el);
+  const before=await prompt.evaluate(el=>{el.dataset.e0Node="prompt-node-1";return el.dataset.e0Node;});
   const state=await prompt.evaluate(el=>({visible:!!el.getClientRects().length,enabled:!el.disabled,editable:!el.disabled&&!el.readOnly}));
   record("快捷生成提示词框可编辑",state.visible&&state.enabled&&state.editable,JSON.stringify(state));
   await prompt.fill("E0-R2 浏览器输入验证");
@@ -150,7 +150,7 @@ try {
   await writeFile(path.join(root,"artifacts","server.log"),serverLog,"utf8");
   report.finishedAt=new Date().toISOString();
   await writeFile(path.join(artifactDir,"report.json"),JSON.stringify(report,null,2)+"\n","utf8");
-  const md=["# E0-R2 React Restore Loop Browser Report","","- Status: **"+report.status+"**","- Chromium: "+(report.browser?.version||"not started"),"- App renders: "+report.appRenderCount,"- Restore effect runs: "+report.restoreEffectCount,"- Console errors: "+report.consoleErrors.length,"- Page exceptions: "+report.pageExceptions.length,"- Failed requests: "+report.failedRequests.length,"- External requests: "+report.externalRequests.length,"","## Steps",...report.steps.map(s=>"- ["+(s.ok?"x":" ")+"] "+s.name+" — "+s.detail),"","## Failure",report.failure?.stack||"None","","Raw DOM snapshots, mutation records, console contents, and counters are in report.json."].join("\n");
+  const md=["# E0-R2 React Restore Loop Browser Report","","- Status: **"+report.status+"**","- Chromium: "+(report.browser?.version||"not started"),"- App renders before reload: "+report.appRenderCountBeforeReload,"- Restore effect runs before reload: "+report.restoreEffectCountBeforeReload,"- App renders after reload: "+report.appRenderCountAfterReload,"- Restore effect runs after reload: "+report.restoreEffectCountAfterReload,"- Console errors: "+report.consoleErrors.length,"- Page exceptions: "+report.pageExceptions.length,"- Failed requests: "+report.failedRequests.length,"- External requests: "+report.externalRequests.length,"","## Steps",...report.steps.map(s=>"- ["+(s.ok?"x":" ")+"] "+s.name+" — "+s.detail),"","## Failure",report.failure?.stack||"None","","Raw DOM snapshots, mutation records, console contents, and counters are in report.json."].join("\n");
   await writeFile(path.join(artifactDir,"report.md"),md+"\n","utf8"); console.log(md);
 }
 process.exitCode=exitCode;
