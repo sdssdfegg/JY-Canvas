@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: detail-auto-d1c-screen-reference-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   verify:
     name: Node 24 D1-A D1-B D1-C1 verification
