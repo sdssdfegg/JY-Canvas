@@ -359,20 +359,23 @@ async function main() {
 
     // R12：手动新增屏只建本地 manual group，不得调用自动策划接口。
     globalThis.__v218Mock.setPreset(makePreset({
-      group: null, groups: [], productFiles: [product0], referenceFiles: [reference0], activeGroupId: ""
+      group: null, groups: [makeGroup()], productFiles: [product0], referenceFiles: [reference0], activeGroupId: "g1"
     }));
     const manualApi = invokeDetailState(deps);
     fetchCalls.length = 0;
     manualApi.ensureManualGroupAndAddScreen();
-    const manualCreated = globalThis.__v218Mock.get(4)[0];
-    check("R12 手动新增创建 manual 分组且不调用 AI 策划接口", () => {
+    const manualGroups = globalThis.__v218Mock.get(4);
+    const manualCreated = manualGroups[0];
+    check("R12 手动新增创建 manual 分组、不调用 AI 策划且保留原 AI 组", () => {
       if (manualCreated?.kind !== "manual" || manualCreated.prompts.length !== 1) throw new Error("手动分组未正确创建");
+      if (!manualGroups.some((group) => group.id === "g1")) throw new Error("原 AI 分组被覆盖");
+      if (globalThis.__v218Mock.get(6) !== manualCreated.id) throw new Error("新增手动分组未成为当前组");
       if (fetchCalls.some((call) => String(call.url).includes("/api/detail-prompts"))) throw new Error("手动流程误调 AI 策划接口");
     });
 
-    // R13：自动策划真实调用 /api/detail-prompts，并分别传 productImage/referenceImage。
+    // R13：从手动组切换到自动策划，真实调用 /api/detail-prompts，且两种分组互不覆盖。
     globalThis.__v218Mock.setPreset(makePreset({
-      group: null, groups: [], productFiles: [product0], referenceFiles: [reference0], activeGroupId: ""
+      group: null, groups: [manualCreated], productFiles: [product0], referenceFiles: [reference0], activeGroupId: manualCreated.id
     }));
     const planningApi = invokeDetailState(deps);
     fetchCalls.length = 0;
@@ -385,6 +388,10 @@ async function main() {
       if (form.getAll("productImage").map((file) => file.name).join() !== "product-0.png") throw new Error("商品图字段或附件不符");
       if (form.getAll("referenceImage").map((file) => file.name).join() !== "reference-0.png") throw new Error("全局参考图字段或附件不符");
       if (payload.analysisMode !== "ai" || payload.countMode !== "fixed") throw new Error("AI/fixed 规划参数丢失");
+      const groups = globalThis.__v218Mock.get(4);
+      if (!groups.some((group) => group.kind === "manual" && group.id === manualCreated.id)) throw new Error("自动策划覆盖了原手动组");
+      if (!groups.some((group) => group.id === "g-plan" && group.prompts[0].text === "AI策划屏")) throw new Error("自动策划未保留 AI 分屏");
+      if (globalThis.__v218Mock.get(6) !== "g-plan") throw new Error("自动策划后未切换到 AI 分组");
     });
 
     async function captureDetailImageRequest(prompt, products, references) {
