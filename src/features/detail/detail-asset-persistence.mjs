@@ -212,11 +212,14 @@ export function createDetailAssetActions(refContainer, state, options) {
             const restored = await restoreList(screenReference.assetRefs);
             const nextReference = { ...screenReference, ...(restored.files[0] ? { file: restored.files[0] } : {}) };
             const baseText = typeof nextReference.baseText === "string" ? nextReference.baseText : prompt.text;
+            const screenReferenceError = screenReference.assetRefs.length > 1
+              ? "当前屏保存了多张单屏参考图，第一版只支持一张；请删除后重新上传"
+              : restored.error;
             return {
               ...prompt,
               text: screenReference.assetRefs.length ? compileScreenReferencePrompt(baseText, nextReference) : prompt.text,
               screenReference: nextReference,
-              screenReferenceRestoreError: restored.error
+              screenReferenceRestoreError: screenReferenceError
             };
           }));
           const prompts = await restoreScreenList(group.prompts);
@@ -300,18 +303,18 @@ export function releaseDetailGroupAssets(group, addEvent) {
     });
   }
   for (const prompt of [...(group?.prompts || []), ...(group?.parkedPrompts || [])]) {
-    const asset = prompt?.screenReference?.assetRefs?.[0];
-    if (!asset?.assetId) continue;
-    void releaseAssets([asset.assetId], { scope: "screen", groupId: group.id, screenId: prompt.screen }).catch((error) => {
+    const assetIds = (prompt?.screenReference?.assetRefs || []).map((asset) => asset.assetId).filter(Boolean);
+    if (!assetIds.length) continue;
+    void releaseAssets(assetIds, { scope: "screen", groupId: group.id, screenId: prompt.screen }).catch((error) => {
       addEvent("单屏参考图清理失败", error instanceof Error ? error.message : String(error));
     });
   }
 }
 
 export function releaseDetailScreenReference(groupId, prompt, addEvent) {
-  const asset = prompt?.screenReference?.assetRefs?.[0];
-  if (!asset?.assetId) return;
-  void releaseAssets([asset.assetId], { scope: "screen", groupId, screenId: prompt.screen }).catch((error) => {
+  const assetIds = (prompt?.screenReference?.assetRefs || []).map((asset) => asset.assetId).filter(Boolean);
+  if (!assetIds.length) return;
+  void releaseAssets(assetIds, { scope: "screen", groupId, screenId: prompt.screen }).catch((error) => {
     addEvent("单屏参考图清理失败", error instanceof Error ? error.message : String(error));
   });
 }
