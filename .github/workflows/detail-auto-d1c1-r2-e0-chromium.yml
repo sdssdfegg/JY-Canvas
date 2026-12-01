@@ -27,6 +27,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Prepare artifact directory
+        run: mkdir -p artifacts/browser-smoke
       - name: Install application dependencies from lockfile
         run: npm ci
       - name: Build frontend
@@ -40,14 +42,19 @@ jobs:
       - name: D1-C1 screen ID and count regression
         run: node scripts/verify/detail-screen-id-check.mjs && node scripts/verify/detail-count-sync-check.mjs
       - name: Full repository test suite
+        if: always()
         run: npm test
       - name: Full repository check suite
+        if: always()
         run: npm run check
       - name: Install pinned Playwright test runtime
+        if: always()
         run: npm install --no-save --package-lock=false playwright@1.65.1
       - name: Install real Chromium and Linux dependencies
+        if: always()
         run: npx playwright install --with-deps chromium
       - name: Run application + real Chromium smoke test
+        if: always()
         shell: bash
         run: |
           set -o pipefail
