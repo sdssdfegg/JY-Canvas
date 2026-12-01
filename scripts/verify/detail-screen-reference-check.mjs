@@ -281,7 +281,8 @@ try {
     assert.match(persistence, /restoreScreenList/);
     assert.match(persistence, /scope: "screen", groupId: group\.id, screenId: prompt\.screen/);
     assert.match(state, /releaseDetailScreenReference\(groupId, deletingPrompt/);
-    assert.match(groups, /parkedPrompts: \(source\.parkedPrompts/);
+    assert.match(groups, /Array\.isArray\(source\.parkedPrompts\)/);
+    assert.match(groups, /parkedPrompts: source\.parkedPrompts\.map/);
   });
   await check("异常多图屏级数据显式阻止，不静默截断", async () => {
     const state = await readFile("src/features/detail/detail-state.js", "utf8");
