@@ -90,12 +90,21 @@ try {
     assert.equal(asset.scope, "screen");
     assert.equal(asset.groupId, "group-A");
     assert.equal(asset.screenId, "screen-42");
-    assert.deepEqual((await readDetailAsset(asset.assetId)).buffer, bytes);
+    assert.deepEqual((await readDetailAsset(asset.assetId, { groupId: "group-A", screenId: "screen-42" })).buffer, bytes);
   });
   await check("publicAsset 返回本资产所属屏幕身份", async () => {
-    const { asset } = await getDetailAssetRecord(ownedId);
+    const { asset } = await getDetailAssetRecord(ownedId, { groupId: "group-A", screenId: "screen-42" });
     assert.equal(asset.screenId, "screen-42");
     assert.equal(asset.groupId, "group-A");
+  });
+  await check("读取单屏资产必须提供匹配 groupId/screenId", async () => {
+    await assert.rejects(() => getDetailAssetRecord(ownedId), /detail_asset_reference_mismatch/);
+    await assert.rejects(() => getDetailAssetRecord(ownedId, { groupId: "group-B", screenId: "screen-42" }), /detail_asset_reference_mismatch/);
+    const response = await fetch(base + "/api/detail-assets/" + ownedId);
+    assert.equal(response.status, 404);
+    const valid = await fetch(base + "/api/detail-assets/" + ownedId + "?groupId=group-A&screenId=screen-42");
+    assert.equal(valid.status, 200);
+    assert.deepEqual(Buffer.from(await valid.arrayBuffer()), bytes);
   });
   await check("screen-reference 不能跨屏 attach", async () => {
     const response = await fetch(base + "/api/detail-assets/attach", {
@@ -118,7 +127,7 @@ try {
       body: JSON.stringify({ assetIds: [ownedId], scope: "group", groupId: "group-A" })
     });
     assert.equal(response.status, 400);
-    assert.ok((await readDetailAsset(ownedId)).buffer.length > 0);
+    assert.ok((await readDetailAsset(ownedId, { groupId: "group-A", screenId: "screen-42" })).buffer.length > 0);
   });
   await check("错误 screenId release 不影响原资产", async () => {
     const response = await fetch(base + "/api/detail-assets/release", {
@@ -141,7 +150,7 @@ try {
       body: JSON.stringify({ assetIds: [id], scope: "screen", groupId: "group-A", screenId: "screen-2" })
     });
     assert.equal(response.status, 400);
-    assert.ok((await readDetailAsset(id)).buffer.length > 0);
+    assert.ok((await readDetailAsset(id, { groupId: "group-A", screenId: "screen-1" })).buffer.length > 0);
     await releaseDetailAssets([id], { scope: "screen", groupId: "group-A", screenId: "screen-1" });
   });
   await check("覆盖配色时只允许配色维度覆盖，其余维度继承", async () => {
