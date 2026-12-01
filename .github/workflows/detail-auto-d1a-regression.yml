@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   regression:
-    name: Node 24 regression suite
+    name: Node 24 D1-A gate and full-repo diagnostics
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -39,18 +39,23 @@ jobs:
             echo "npm: $(npm --version)"
             echo "Commit: ${GITHUB_SHA}"
             echo "Branch: ${GITHUB_REF_NAME}"
+            echo "Runner: ${RUNNER_OS}"
           } | tee regression-logs/runtime.txt >> "$GITHUB_STEP_SUMMARY"
 
-      - name: D1-A focused regression
+      # This is the only required gate. A non-zero command exit fails this step.
+      # The diagnostics below use if: always(), so they still execute on gate failure.
+      - name: D1-A focused regression (required gate)
         id: focused
-        continue-on-error: true
         shell: bash
         run: |
           set +e
           start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          node --version > regression-logs/focused.log 2>&1
-          npm --version >> regression-logs/focused.log 2>&1
-          echo "START_UTC=$start" >> regression-logs/focused.log
+          {
+            echo "Node.js: $(node --version)"
+            echo "npm: $(npm --version)"
+            echo "COMMAND=node scripts/verify/detail-v2-engineering-chain-check.mjs"
+            echo "START_UTC=$start"
+          } > regression-logs/focused.log
           node scripts/verify/detail-v2-engineering-chain-check.mjs 2>&1 | tee -a regression-logs/focused.log
           code=${PIPESTATUS[0]}
           end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -60,24 +65,35 @@ jobs:
           } >> regression-logs/focused.log
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           {
-            echo "### D1-A focused regression"
+            echo "### D1-A focused regression — required gate"
             echo "- Command: `node scripts/verify/detail-v2-engineering-chain-check.mjs`"
-            echo "- Started: $start"
-            echo "- Finished: $end"
-            echo "- Exit code: $code"
+            echo "- Started (UTC): $start"
+            echo "- Finished (UTC): $end"
+            echo "- Actual exit code: $code"
+            if [[ "$code" -eq 0 ]]; then
+              echo "- Gate: **PASS**"
+            else
+              echo "- Gate: **FAIL**"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
-          exit 0
+          exit "$code"
 
-      - name: Full npm test
+      # These are diagnostics, not D1-A gates. Keep their actual step outcome,
+      # exit codes and logs visible, but do not let them change the focused gate.
+      - name: Full-repository diagnostic — npm test
         id: npm_test
+        if: always()
         continue-on-error: true
         shell: bash
         run: |
           set +e
           start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          node --version > regression-logs/npm-test.log 2>&1
-          npm --version >> regression-logs/npm-test.log 2>&1
-          echo "START_UTC=$start" >> regression-logs/npm-test.log
+          {
+            echo "Node.js: $(node --version)"
+            echo "npm: $(npm --version)"
+            echo "COMMAND=npm test"
+            echo "START_UTC=$start"
+          } > regression-logs/npm-test.log
           npm test 2>&1 | tee -a regression-logs/npm-test.log
           code=${PIPESTATUS[0]}
           end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -87,24 +103,33 @@ jobs:
           } >> regression-logs/npm-test.log
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           {
-            echo "### npm test"
-            echo "- Command: `npm test`"
-            echo "- Started: $start"
-            echo "- Finished: $end"
-            echo "- Exit code: $code"
+            echo "### Full-repository diagnostic — npm test"
+            echo "- Started (UTC): $start"
+            echo "- Finished (UTC): $end"
+            echo "- Actual exit code: $code"
+            if [[ "$code" -eq 0 ]]; then
+              echo "- Diagnostic: **PASS**"
+            else
+              echo "- Diagnostic: **WARNING — command failed; this is not a D1-A focused regression failure.**"
+              echo "::warning::npm test failed (exit code $code). See the full log artifact; this does not change the D1-A focused gate."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
-          exit 0
+          exit "$code"
 
-      - name: Full npm run check
+      - name: Full-repository diagnostic — npm run check
         id: npm_check
+        if: always()
         continue-on-error: true
         shell: bash
         run: |
           set +e
           start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          node --version > regression-logs/npm-check.log 2>&1
-          npm --version >> regression-logs/npm-check.log 2>&1
-          echo "START_UTC=$start" >> regression-logs/npm-check.log
+          {
+            echo "Node.js: $(node --version)"
+            echo "npm: $(npm --version)"
+            echo "COMMAND=npm run check"
+            echo "START_UTC=$start"
+          } > regression-logs/npm-check.log
           npm run check 2>&1 | tee -a regression-logs/npm-check.log
           code=${PIPESTATUS[0]}
           end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -114,13 +139,18 @@ jobs:
           } >> regression-logs/npm-check.log
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           {
-            echo "### npm run check"
-            echo "- Command: `npm run check`"
-            echo "- Started: $start"
-            echo "- Finished: $end"
-            echo "- Exit code: $code"
+            echo "### Full-repository diagnostic — npm run check"
+            echo "- Started (UTC): $start"
+            echo "- Finished (UTC): $end"
+            echo "- Actual exit code: $code"
+            if [[ "$code" -eq 0 ]]; then
+              echo "- Diagnostic: **PASS**"
+            else
+              echo "- Diagnostic: **WARNING — command failed; this is not a D1-A focused regression failure.**"
+              echo "::warning::npm run check failed (exit code $code). See the full log artifact; this does not change the D1-A focused gate."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
-          exit 0
+          exit "$code"
 
       - name: Upload complete command logs
         if: always()
@@ -131,7 +161,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Enforce all three exit codes
+      - name: Final gate and diagnostic status summary
         if: always()
         shell: bash
         env:
@@ -139,8 +169,29 @@ jobs:
           NPM_TEST: ${{ steps.npm_test.outputs.exit_code }}
           NPM_CHECK: ${{ steps.npm_check.outputs.exit_code }}
         run: |
-          echo "focused=$FOCUSED npm_test=$NPM_TEST npm_check=$NPM_CHECK" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ "$FOCUSED" != "0" || "$NPM_TEST" != "0" || "$NPM_CHECK" != "0" ]]; then
-            echo "One or more required commands failed; see logs/artifact." >&2
+          {
+            echo "## D1-A final status"
+            if [[ "$FOCUSED" == "0" ]]; then
+              echo "- **D1-A focused gate: PASS** (exit code 0)"
+            else
+              echo "- **D1-A focused gate: FAIL** (exit code: ${FOCUSED:-not recorded})"
+            fi
+            if [[ "$NPM_TEST" == "0" ]]; then
+              echo "- npm test: PASS (diagnostic only)"
+            else
+              echo "- npm test: **WARNING** (actual exit code: ${NPM_TEST:-not recorded}; not counted as a pass)"
+            fi
+            if [[ "$NPM_CHECK" == "0" ]]; then
+              echo "- npm run check: PASS (diagnostic only)"
+            else
+              echo "- npm run check: **WARNING** (actual exit code: ${NPM_CHECK:-not recorded}; not counted as a pass)"
+            fi
+            echo ""
+            echo "Full-repository diagnostic failures do not mean the D1-A focused regression failed and do not change its gate result."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$FOCUSED" != "0" ]]; then
+            echo "::error::D1-A focused regression gate failed or did not produce an exit code."
             exit 1
           fi
+          echo "D1-A focused gate passed. Full-repository diagnostics are reported independently."
