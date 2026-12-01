@@ -58,7 +58,11 @@ function releaseAssets(assetIds, options = {}) {
 
 export async function restoreDetailAssetFile(asset) {
   if (!asset?.assetId) throw new Error("详情素材 ID 缺失");
-  const blob = await fetchImageBlob("/api/detail-assets/" + encodeURIComponent(String(asset.assetId)), "详情素材读取失败");
+  const identityQuery = asset.role === "screen-reference"
+    ? "?groupId=" + encodeURIComponent(String(asset.groupId || ""))
+      + "&screenId=" + encodeURIComponent(String(asset.screenId ?? ""))
+    : "";
+  const blob = await fetchImageBlob("/api/detail-assets/" + encodeURIComponent(String(asset.assetId)) + identityQuery, "详情素材读取失败");
   return new File([blob], asset.name || ("detail-asset-" + asset.assetId), {
     type: asset.mimeType || blob.type || "image/png",
     lastModified: Number(asset.createdAt) || Date.now()
