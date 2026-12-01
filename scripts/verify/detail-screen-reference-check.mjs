@@ -227,8 +227,8 @@ try {
     const state = await readFile("src/features/detail/detail-state.js", "utf8");
     assert.match(ui, /value=\{prompt\.text\}/);
     assert.match(ui, /copyText\(prompt\.text/);
-    assert.match(state, /form\.set\("prompt", effectivePrompt\)/);
-    assert.match(state, /prompt: effectivePrompt/);
+    assert.match(state, /form\.set\("prompt", prompt\.text\)/);
+    assert.match(state, /prompt: prompt\.text/);
   });
   console.log(JSON.stringify({ ok: true, total: passed, passed, failed: 0 }, null, 2));
 } finally {
