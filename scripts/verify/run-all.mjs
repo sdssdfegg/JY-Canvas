@@ -510,6 +510,8 @@ const TOOLS = [
   "server-tx-concurrent-worker",
   // SERVER-TX-R1B：安装身份并发初始化 Worker 辅助模块，同上理由不独立执行。
   "server-tx-r1b-identity-worker",
+  // SERVER-TX-R1B lock lifecycle：测试专用协调 Worker，同上理由不独立执行。
+  "server-tx-r1b-lock-coord-worker",
   // V11-RF-055 交付物：前端「块级克隆」advisory 档（只报不记账，恒以 0 退出）。
   // 放在 TOOLS 而不是 ORDER，理由与上面一致：它**不做断言**（不参与 ok、不写进
   // duplicateCount、不进基线、不影响 lint 棘轮），进断言顺序表只会让每次 run-all
