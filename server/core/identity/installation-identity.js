@@ -100,7 +100,9 @@ const PLATFORM_CONTENTION_CODES = new Set(["EEXIST", "EPERM", "EBUSY", "EACCES"]
 // targetPath = 竞争时「他人占住的那个目标」（link/rename 的 destination）。
 // operation 只用于错误信息，便于诊断。
 async function classifyFsError(error, targetPath, operation) {
-  const code = error?.code;
+  // 测试钩子可注入确定性的操作错误码与 stat 结果（仅测试环境生效）。
+  const override = testFsErrorOverride(operation, targetPath);
+  const code = override?.code ?? error?.code;
   if (!PLATFORM_CONTENTION_CODES.has(code)) throw error;
 
   // EEXIST 是 link/rename 给出的明确竞争信号（目标在操作时确实存在）。
@@ -109,19 +111,37 @@ async function classifyFsError(error, targetPath, operation) {
   if (code === "EEXIST") return true;
 
   let targetExists;
-  try {
-    await stat(targetPath);
-    targetExists = true;
-  } catch (stateError) {
-    if (stateError?.code === "ENOENT") {
-      targetExists = false;
+  if (override && typeof override.targetExists === "boolean") {
+    // 注入的 stat 结果：优先级 statError > targetExists。
+    if (override.statError) {
+      const stateError = override.statError;
+      if (stateError?.code === "ENOENT") {
+        targetExists = false;
+      } else {
+        const aggregated = new Error(
+          `INSTALLATION_IDENTITY_STATE_CHECK_FAILED: ${operation} op=${code} stat=${stateError.code}: ${stateError.message}`
+        );
+        aggregated.cause = error;
+        throw aggregated;
+      }
     } else {
-      // 状态检查本身失败（如 EACCES 目录不可读）：不得吞掉任何一方错误。
-      const aggregated = new Error(
-        `INSTALLATION_IDENTITY_STATE_CHECK_FAILED: ${operation} op=${code} stat=${stateError.code}: ${stateError.message}`
-      );
-      aggregated.cause = error;
-      throw aggregated;
+      targetExists = override.targetExists;
+    }
+  } else {
+    try {
+      await stat(targetPath);
+      targetExists = true;
+    } catch (stateError) {
+      if (stateError?.code === "ENOENT") {
+        targetExists = false;
+      } else {
+        // 状态检查本身失败（如 EACCES 目录不可读）：不得吞掉任何一方错误。
+        const aggregated = new Error(
+          `INSTALLATION_IDENTITY_STATE_CHECK_FAILED: ${operation} op=${code} stat=${stateError.code}: ${stateError.message}`
+        );
+        aggregated.cause = error;
+        throw aggregated;
+      }
     }
   }
 
@@ -265,6 +285,13 @@ export async function _r1bTestReleaseEpoch(held) {
   return releaseEpoch(held);
 }
 
+// 测试专用：直接驱动真实 classifyFsError，配合 fsErrorOverride 注入确定性的
+// 错误码/目标状态，验证每一种错误分类分支。生产环境调用抛错。
+export async function _r1bTestClassifyFsError(error, targetPath, operation) {
+  if (!TEST_HOOKS_ENABLED) throw new Error("INSTALLATION_IDENTITY_TEST_HOOKS_DISABLED");
+  return classifyFsError(error, targetPath, operation);
+}
+
 // 在真实初始化流程的关键点暂停 Worker（测试编排确定性交错的唯一手段）。
 async function testBarrier(point, context) {
   if (!TEST_HOOKS_ENABLED || typeof activeTestHooks?.barrier !== "function") return;
@@ -278,6 +305,20 @@ function reportReleaseError(error, context) {
     return;
   }
   console.error("[installation-identity] release failed (identity still valid):", error?.message || error);
+}
+
+// 测试专用：是否让当前持锁者跳过身份发布（用于构造「持锁但未发布身份」的释放竞争窗口）。
+// 只影响「是否写身份」这一分支选择，不创建/删除/改写锁，也不改变 dataDir/身份格式。
+function testShouldSkipIdentityPublish(epoch, token) {
+  return TEST_HOOKS_ENABLED && typeof activeTestHooks?.shouldSkipIdentityPublish === "function"
+    && activeTestHooks.shouldSkipIdentityPublish(epoch, token) === true;
+}
+
+// 测试专用：为 classifyFsError 注入确定性的「操作错误码」与「目标 stat 结果」。
+// 返回 null 表示无注入（走真实文件系统）。仅在测试钩子启用时生效。
+function testFsErrorOverride(operation, targetPath) {
+  if (!TEST_HOOKS_ENABLED || typeof activeTestHooks?.fsErrorOverride !== "function") return null;
+  return activeTestHooks.fsErrorOverride(operation, targetPath) || null;
 }
 
 async function readLockDocument(lockPath) {
@@ -443,6 +484,11 @@ export async function initializeInstallationIdentity({ dataDir: dataDirOverride,
       await testBarrier("afterTryOccupy", { epoch: held.epoch, token: held.token });
       const finalCheck = await readExisting(file);
       if (finalCheck) return finalCheck;
+      // 测试专用受控失败：跳过身份发布，模拟「持锁进程在写身份前失败」。
+      // 只改变是否走到写身份分支，随后由 finally 执行真实 releaseEpoch。
+      if (testShouldSkipIdentityPublish(held.epoch, held.token)) {
+        throw new Error("INSTALLATION_IDENTITY_TEST_SKIP_PUBLISH");
+      }
       const candidate = buildCandidate();
       const published = await atomicWriteIdentityIfAbsent(file, candidate);
       if (published) return candidate;

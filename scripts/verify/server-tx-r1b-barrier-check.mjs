@@ -26,6 +26,8 @@ const LOCK_PREFIX = ".installation.json.lock.";
 const DONE_PREFIX = ".installation.json.done.";
 const DEAD_PID = 999999;
 const lockName = (dir, epoch) => path.join(dir, LOCK_PREFIX + epoch);
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const { parseIdentityDocument } = await import("../../server/core/identity/installation-identity.js");
 
 // 事件总线协调器：每个 Worker 收到 barrier 时发事件并等待主线程 resume。
 function makeCoordinator() {
@@ -36,9 +38,9 @@ function makeCoordinator() {
 
   const push = (event) => { events.push({ ...event, seq: events.length, at: Date.now() }); notify(); };
 
-  function spawn(workerId, dataDir, timeoutMs = 15000) {
+  function spawn(workerId, dataDir, timeoutMs = 15000, extra = {}) {
     return new Promise((resolve, reject) => {
-      const worker = new Worker(barrierWorker, { workerData: { workerId, dataDir, timeoutMs } });
+      const worker = new Worker(barrierWorker, { workerData: { workerId, dataDir, timeoutMs, ...extra } });
       const api = {
         worker,
         send: (msg) => worker.postMessage(msg),
@@ -101,48 +103,80 @@ try {
     return hold;
   }
 
-  // ===== 测试一：释放与重新获取竞争（确定性交错）=====
-  await check("R2-1 [屏障] 释放与重新获取竞争：真实 initialize 交错", async () => {
+  // ===== 测试一：释放与重新获取竞争（确定性交错，无身份释放窗口）=====
+  await check("R2-1 [屏障] 释放与重新获取竞争：B 真实重新获取 epoch", async () => {
     const dir = path.join(tempRoot, "r2-release-vs-acquire");
     const c = makeCoordinator();
     try {
-      // A 真实初始化并持有 epoch1，停在 afterTryOccupy（持锁、未写身份）。
-      await spawnToHold(c, "A", dir, 1);
+      // A 以 skipPublish=true 启动：真实持有 epoch1，但在写身份前受控失败，
+      // 从而构造「持锁但未发布 installation.json」的释放窗口（不手工删锁）。
+      await c.spawn("A", dir, 20000, { skipPublish: true });
+      await c.waitFor((e) => e.type === "barrier" && e.workerId === "A" && e.point === "beforeTryOccupy");
+      c.resume("A", "beforeTryOccupy");
+      const aHold = await c.waitFor((e) => e.type === "barrier" && e.workerId === "A" && e.point === "afterTryOccupy");
+      assert.equal(aHold.ctx.epoch, 1, "A 真实持有 epoch1");
+      const oldToken = aHold.ctx.token;
+
+      // 此刻确认：lock.1 存在且 token=A，且 installation.json 不存在（释放窗口无身份）。
+      assert.equal((await readToken(dir, 1)), oldToken, "lock.1 应为 A 持有");
+      assert.equal(existsSync(path.join(dir, "installation.json")), false, "释放前不得已有身份");
+
+      // A 继续 → 受控失败 → 进入真实 releaseEpoch，在 beforeRelease 暂停（仍未发布身份）。
+      c.resume("A", "afterTryOccupy");
+      const aRelease = await c.waitFor((e) => e.type === "barrier" && e.workerId === "A" && e.point === "beforeRelease");
+      assert.equal(aRelease.ctx.epoch, 1, "A 在真实 releaseEpoch 中释放自己的 epoch1");
+      assert.equal(aRelease.ctx.token, oldToken);
+      assert.equal(existsSync(path.join(dir, "installation.json")), false, "release 前仍无身份（关键：构造无身份竞争窗口）");
 
       // B 同时启动真实 initialize：读到 A 的活跃锁，停在 activeLockWait —— 真实进入获取流程。
       await c.spawn("B", dir, 20000);
       const bWait = await c.waitFor((e) => e.type === "barrier" && e.workerId === "B" && e.point === "activeLockWait");
-      assert.equal(bWait.ctx.maxEpoch, 1);
+      assert.equal(bWait.ctx.maxEpoch, 1, "B 应观察到 A 的 epoch1 活跃锁");
 
-      // 事件顺序证据：A 先持锁 → B 后进入获取等待（按屏障指定顺序交错）。
+      // 事件顺序证据：A 持锁 → A 在 release 前暂停 → B 进入等待（按屏障指定交错）。
       const seqs = c.events.filter((e) => e.type === "barrier").map((e) => `${e.workerId}:${e.point}`);
-      assert.ok(seqs.indexOf("A:afterTryOccupy") < seqs.indexOf("B:activeLockWait"), "交错顺序: " + c.snapshot());
+      assert.ok(seqs.indexOf("A:beforeRelease") < seqs.indexOf("B:activeLockWait"), "交错顺序: " + c.snapshot());
 
-      // A 继续：写身份 → 到达 beforeRelease 暂停（旧持有者正在释放自己的 epoch）。
-      c.resume("A", "afterTryOccupy");
-      const aRelease = await c.waitFor((e) => e.type === "barrier" && e.workerId === "A" && e.point === "beforeRelease");
-      assert.equal(aRelease.ctx.epoch, 1, "A 释放的是自己的 epoch1");
+      // 主线程控制 A 执行真实 releaseEpoch（rename lock.1 → done.1）。
+      c.resume("A", "beforeRelease");
+      // 等待 A 受控失败结束（预期 ok=false，错误为受控失败标记）。
+      const rA = await c.waitFor((e) => e.type === "result" && e.workerId === "A", 18000);
+      assert.equal(rA.ok, false, "A 应因受控失败结束");
+      assert.match(rA.error, /TEST_SKIP_PUBLISH/, "A 必须走受控失败路径: " + rA.error);
+      // 锁文件证据：lock.1 已释放为 done.1，且仍无身份（A 未发布）。
+      assert.equal(existsSync(lockName(dir, 1)), false, "lock.1 应已被真实 releaseEpoch 释放");
+      assert.equal(existsSync(path.join(dir, DONE_PREFIX + "1")), true, "应留下 done.1 墓碑");
+      assert.equal(existsSync(path.join(dir, "installation.json")), false, "A 释放后仍无身份——B 必须真正重新获取");
 
-      // 此刻 B 仍停在 activeLockWait（获取流程中），A 停在 beforeRelease（释放流程中）—— 两个操作按屏障交错。
-      const barrierPoints = c.events.filter((e) => e.type === "barrier").map((e) => `${e.workerId}:${e.point}`);
-      assert.ok(barrierPoints.includes("B:activeLockWait") && barrierPoints.includes("A:beforeRelease"), barrierPoints.join(","));
-
-      // 先让 B 继续：它读到 A 已写入的身份并收敛（不受 A 尚未释放的锁影响）。
+      // 主线程恢复 B：B 继续真实 initialize，因无身份 + epoch1 已墓碑（lock.1 不存在），
+      // 先识别陈旧 epoch（staleEpochDetected），再重新推进。
       c.resume("B", "activeLockWait");
+      await c.waitFor((e) => e.type === "barrier" && e.workerId === "B" && e.point === "staleEpochDetected", 18000);
+      c.resume("B", "staleEpochDetected");
+      // B 必须真实到达 beforeTryOccupy 与 afterTryOccupy（证明真正重新获取锁，而非读已有身份）。
+      await c.waitFor((e) => e.type === "barrier" && e.workerId === "B" && e.point === "beforeTryOccupy", 18000);
+      c.resume("B", "beforeTryOccupy");
+      const bHold = await c.waitFor((e) => e.type === "barrier" && e.workerId === "B" && e.point === "afterTryOccupy", 18000);
+      assert.equal(bHold.ctx.epoch, 2, "B 应真实获取后续 epoch2: " + JSON.stringify(bHold.ctx));
+      const newToken = bHold.ctx.token;
+      assert.notEqual(newToken, oldToken, "B 的 token 必须不同于 A 的旧 token");
+
+      // B 写身份后到 beforeRelease，恢复之。
+      c.resume("B", "afterTryOccupy");
+      await c.waitFor((e) => e.type === "barrier" && e.workerId === "B" && e.point === "beforeRelease", 18000);
+      c.resume("B", "beforeRelease");
       const rB = await c.waitFor((e) => e.type === "result" && e.workerId === "B", 18000);
       assert.equal(rB.ok, true, "B 应成功: " + JSON.stringify(rB));
 
-      // 再让 A 完成真实 releaseEpoch（rename lock.1 → done.1）。
-      c.resume("A", "beforeRelease");
-      const rA = await c.waitFor((e) => e.type === "result" && e.workerId === "A", 18000);
-      assert.equal(rA.ok, true);
-      assert.equal(rA.identity.installationId, rB.identity.installationId, "最终只有一个 installationId");
-
-      // A 的释放不影响 B 已收敛的身份：身份唯一，无活跃锁残留。
+      // 最终证据：installation.json 唯一且有效，B 的 epoch2 锁已释放为墓碑，无活跃锁残留。
       const entries = await readdir(dir);
-      assert.equal(entries.filter((n) => n === "installation.json").length, 1);
+      assert.equal(entries.filter((n) => n === "installation.json").length, 1, "身份文件只能一份");
+      const doc = parseIdentityDocument(await readFile(path.join(dir, "installation.json"), "utf8"));
+      assert.match(doc.installationId, UUID_V4);
       assert.equal(entries.some((n) => n.startsWith(LOCK_PREFIX)), false, "不应残留活跃锁: " + entries.join(","));
+      assert.equal(existsSync(path.join(dir, DONE_PREFIX + "2")), true, "B 的 epoch2 应释放为墓碑");
       console.log("    事件顺序: " + c.snapshot().join(" | "));
+      console.log("    锁证据: lock.1→done.1(A释放) + B 获取 epoch2(token=" + newToken.slice(0, 8) + ") → done.2");
     } finally { await c.closeAll(); }
   });
 
@@ -255,9 +289,82 @@ try {
     } finally { await c.closeAll(); }
   });
 
-  // ===== B 部分新增：错误分类正确性 =====
-  await check("R2-4 目标已存在时 EEXIST 按竞争处理（正常收敛）", async () => {
-    // 用两个真实 Worker 同时初始化，验证 EEXIST 竞争路径仍收敛到一个身份。
+  // ===== B/C 部分：系统错误分类的确定性验证（驱动真实 classifyFsError）=====
+  // 辅助：启动 classifyOnly worker（安装 fsOverride 注入钩子），发 testClassify 命令，
+  // 等待真实 classifyFsError 的结果。所有分类分支都走生产代码，注入仅提供错误码/目标状态。
+  async function runClassify(label, fsOverride, errorCode, operation = "link(lock epoch)") {
+    const dir = path.join(tempRoot, "classify-" + label);
+    await mkdir(dir, { recursive: true });
+    const c = makeCoordinator();
+    try {
+      const api = await c.spawn("C", dir, 5000, { mode: "classifyOnly", fsOverride });
+      const seqBefore = c.events.length;
+      api.send({ type: "testClassify", errorCode, operation, targetName: "target-" + label });
+      await c.waitFor((e) => e.type === "testClassifyResult" && e.workerId === "C" && e.seq >= seqBefore, 12000);
+      return c.events.filter((e) => e.type === "testClassifyResult" && e.workerId === "C").slice(-1)[0];
+    } finally { await c.closeAll(); }
+  }
+
+  await check("R2-5a EPERM + 目标不存在 ⇒ 明确抛出 INSTALLATION_IDENTITY_SYSTEM_ERROR", async () => {
+    const r = await runClassify("eperm-absent", { code: "EPERM", targetExists: false }, "EPERM");
+    assert.equal(r.ok, false, "应抛错");
+    assert.match(r.error, /INSTALLATION_IDENTITY_SYSTEM_ERROR/, "必须是系统错误分类: " + r.error);
+    assert.match(r.error, /EPERM/, "错误应含 EPERM: " + r.error);
+    assert.match(r.error, /target absent/, "应说明目标不存在: " + r.error);
+  });
+
+  await check("R2-5b EACCES + 目标不存在 ⇒ 明确抛出 INSTALLATION_IDENTITY_SYSTEM_ERROR", async () => {
+    const r = await runClassify("eacces-absent", { code: "EACCES", targetExists: false }, "EACCES");
+    assert.equal(r.ok, false);
+    assert.match(r.error, /INSTALLATION_IDENTITY_SYSTEM_ERROR/, r.error);
+    assert.match(r.error, /EACCES/, r.error);
+  });
+
+  await check("R2-5c EPERM + 目标存在 ⇒ 按竞争处理（返回 true）", async () => {
+    const r = await runClassify("eperm-present", { code: "EPERM", targetExists: true }, "EPERM");
+    assert.equal(r.ok, true, "classifyFsError 应返回 true（竞争）: " + JSON.stringify(r));
+    assert.equal(r.result, true);
+  });
+
+  await check("R2-5d EACCES + 目标存在 ⇒ 按竞争处理（返回 true）", async () => {
+    const r = await runClassify("eacces-present", { code: "EACCES", targetExists: true }, "EACCES");
+    assert.equal(r.ok, true);
+    assert.equal(r.result, true);
+  });
+
+  await check("R2-5e 状态检查非 ENOENT 错误 ⇒ 抛出 INSTALLATION_IDENTITY_STATE_CHECK_FAILED 且保留 cause", async () => {
+    const r = await runClassify(
+      "stat-error",
+      { code: "EPERM", targetExists: false, statError: { code: "EACCES", message: "stat denied" } },
+      "EPERM"
+    );
+    assert.equal(r.ok, false);
+    assert.match(r.error, /INSTALLATION_IDENTITY_STATE_CHECK_FAILED/, r.error);
+    assert.match(r.error, /stat=EACCES/, r.error);
+    assert.match(r.cause || "", /EPERM|injected fs error/, "应保留原始操作错误作为 cause: " + r.cause);
+  });
+
+  await check("R2-5f 非提示集合错误码 ⇒ 抛原始错误（不分类为竞争）", async () => {
+    const r = await runClassify("unknown-code", { targetExists: true }, "ENOSPC");
+    assert.equal(r.ok, false);
+    assert.match(r.error, /injected fs error|ENOSPC/, r.error);
+    assert.ok(!/SYSTEM_ERROR|STATE_CHECK_FAILED/.test(r.error), "不应被包装为分类错误: " + r.error);
+  });
+
+  await check("R2-4a EEXIST 即使事后目标已消失(stat=ENOENT)仍按竞争处理", async () => {
+    // 注入 code=EEXIST + statError=ENOENT（模拟胜出者在 stat 前已释放锁）。
+    // 期望：EEXIST 直接返回 true，不被误判为系统错误。
+    const r = await runClassify(
+      "eexist-vanished",
+      { code: "EEXIST", statError: { code: "ENOENT", message: "no such file" } },
+      "EEXIST"
+    );
+    assert.equal(r.ok, true, "EEXIST 必须按竞争处理，目标消失不得误判: " + JSON.stringify(r));
+    assert.equal(r.result, true);
+  });
+
+  await check("R2-4b 保留真实 Worker 并发收敛（EEXIST 自然路径）", async () => {
+    // 保留原有并发收敛测试：两个真实 Worker 同时初始化，最终一个身份。
     const { Worker } = await import("node:worker_threads");
     const workerScript = path.join(verifyDir, "server-tx-r1b-identity-worker.mjs");
     const dir = path.join(tempRoot, "r2-eexist-converge");
@@ -267,22 +374,8 @@ try {
       w.once("error", reject);
     });
     const [a, b] = await Promise.all([run(), run()]);
-    assert.ok(a.ok && b.ok, "EEXIST 竞争应正常收敛: " + JSON.stringify([a, b]));
+    assert.ok(a.ok && b.ok, "并发收敛应成功: " + JSON.stringify([a, b]));
     assert.equal(a.identity.installationId, b.identity.installationId);
-  });
-
-  await check("R2-5 目标不存在且 link 权限错误时立即明确失败（不空转超时）", async () => {
-    // 身份文件路径是一个不可 link 的目标：父目录只读不可行（管理员绕过），
-    // 改用「installation.json 已存在但被锁」难以跨平台构造。采用只读文件系统语义模拟：
-    // 让 dataDir 指向一个文件（父路径非目录），link 目标父不存在 → ENOENT/ENOTDIR 明确失败。
-    const dir = path.join(tempRoot, "r2-syserr");
-    const blocker = path.join(tempRoot, "r2-syserr-file");
-    await writeFile(blocker, "x", "utf8");
-    const mod = await import("../../server/core/identity/installation-identity.js");
-    // link 到「父是文件」的路径 ⇒ 系统错误；classifyFsError 应抛，而非返回竞争。
-    await assert.rejects(() => mod.initializeInstallationIdentity({ dataDir: blocker, timeoutMs: 1200 }), /ENOTDIR|EACCES|EEXIST|Error/i);
-    await assert.rejects(() => mod.initializeInstallationIdentity({ dataDir: path.join(blocker, "sub"), timeoutMs: 1200 }), /ENOTDIR|EACCES|Error/i);
-    assert.ok(existsSync(dir) === false || true);
   });
 
 } finally {
