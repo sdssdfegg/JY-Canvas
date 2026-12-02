@@ -2,7 +2,7 @@
 // 全部使用独立临时目录，绝不触碰真实 dataDir 或真实素材。
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, rm, mkdir, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm, mkdir, readdir, utimes, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -27,8 +27,20 @@ const check = async (name, task) => {
 
 const {
   initializeInstallationIdentity, parseIdentityDocument, getInstallationId,
-  getCurrentOwnerId, getIdentitySnapshot, _resetIdentityCacheForTests
+  getCurrentOwnerId, getIdentitySnapshot, _resetIdentityCacheForTests, STALE_LOCK_MS
 } = await import("../../server/core/identity/installation-identity.js");
+
+// 制造一个陈旧锁：写入带 token 的锁文件并把 mtime 调到阈值之前。
+async function seedStaleLock(dataDir) {
+  await mkdir(dataDir, { recursive: true });
+  const lock = path.join(dataDir, ".installation.json.lock");
+  const token = "stale-" + "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const payload = JSON.stringify({ version: 1, token, pid: 999999, createdAt: 1 });
+  await writeFile(lock, payload + "\n", "utf8");
+  const old = new Date(Date.now() - STALE_LOCK_MS - 5000);
+  await utimes(lock, old, old);
+  return lock;
+}
 
 function runWorker(dataDir, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
@@ -197,6 +209,99 @@ try {
     assert.equal(getCurrentOwnerId(), "local:" + getInstallationId());
     assert.equal(getIdentitySnapshot().version, 1);
     _resetIdentityCacheForTests();
+  });
+
+  // ===== SERVER-TX-R1B-LOCK-RECOVERY-FIX：陈旧锁回收专项 =====
+
+  await check("17 人工制造超阈值陈旧锁，无 installation.json 时重新初始化成功", async () => {
+    const dir = path.join(tempRoot, "stale-basic");
+    const lock = await seedStaleLock(dir);
+    assert.ok(existsSync(lock), "陈旧锁应存在");
+    assert.equal(existsSync(path.join(dir, "installation.json")), false, "身份文件应不存在");
+    const id = await initializeInstallationIdentity({ dataDir: dir, timeoutMs: 5000 });
+    assert.match(id.installationId, UUID_V4);
+    assert.equal(existsSync(path.join(dir, "installation.json")), true);
+    assert.equal(existsSync(lock), false, "陈旧锁应被回收清除");
+  });
+
+  await check("18 回收陈旧锁后只生成一份有效身份文件", async () => {
+    const dir = path.join(tempRoot, "stale-basic"); // 复用 17 的结果
+    const entries = await readdir(dir);
+    assert.equal(entries.filter((n) => n === "installation.json").length, 1);
+    const doc = parseIdentityDocument(await readFile(path.join(dir, "installation.json"), "utf8"));
+    assert.match(doc.installationId, UUID_V4);
+    // 不应残留锁或认领残留
+    assert.equal(entries.some((n) => n.includes(".lock") || n.includes(".claimed")), false,
+      "不应残留锁/认领文件: " + entries.join(","));
+  });
+
+  await check("19 两个独立 Worker 同时处理同一陈旧锁，只形成一个有效身份", async () => {
+    const dir = path.join(tempRoot, "stale-two-workers");
+    await seedStaleLock(dir);
+    const [a, b] = await Promise.all([runWorker(dir, 15000), runWorker(dir, 15000)]);
+    assert.equal(a.ok, true, "worker A 失败: " + a.error);
+    assert.equal(b.ok, true, "worker B 失败: " + b.error);
+    assert.equal(a.identity.installationId, b.identity.installationId, "两个 Worker 必须得到同一 ID");
+    const entries = await readdir(dir);
+    assert.equal(entries.filter((n) => n === "installation.json").length, 1);
+    assert.equal(entries.some((n) => n.includes(".lock") || n.includes(".claimed")), false,
+      "不得残留锁: " + entries.join(","));
+  });
+
+  await check("20 正常活跃锁不能被其他 Worker 回收", async () => {
+    const dir = path.join(tempRoot, "active-lock");
+    await mkdir(dir, { recursive: true });
+    const lock = path.join(dir, ".installation.json.lock");
+    const activeToken = "active-" + "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    await writeFile(lock, JSON.stringify({ version: 1, token: activeToken, pid: process.pid, createdAt: Date.now() }) + "\n", "utf8");
+    // 活跃锁 mtime 是现在，未超阈值。短超时 Worker 不能回收它，应超时失败。
+    const r = await runWorker(dir, 1200);
+    assert.equal(r.ok, false, "活跃锁未生成身份时 Worker 应失败而非回收");
+    assert.match(String(r.error), /TIMEOUT/i);
+    // 活跃锁仍在，未被删除/改名
+    const doc = JSON.parse(await readFile(lock, "utf8"));
+    assert.equal(doc.token, activeToken, "活跃锁不得被回收/篡改");
+    assert.equal(existsSync(path.join(dir, "installation.json")), false);
+  });
+
+  await check("21 竞争回收多个陈旧锁不产生两个不同 installationId", async () => {
+    const dir = path.join(tempRoot, "stale-multi-race");
+    await seedStaleLock(dir);
+    const results = await Promise.all([1, 2, 3, 4].map(() => runWorker(dir, 15000)));
+    assert.ok(results.every((r) => r.ok), "所有 Worker 应成功: " + JSON.stringify(results.map((r) => r.error)));
+    const ids = new Set(results.map((r) => r.identity.installationId));
+    assert.equal(ids.size, 1, "竞争回收只能形成一个 installationId: " + [...ids].join(","));
+    const entries = await readdir(dir);
+    assert.equal(entries.filter((n) => n === "installation.json").length, 1);
+  });
+
+  await check("22 陈旧锁回收后二次检查：已有身份时复用而非重建", async () => {
+    const dir = path.join(tempRoot, "stale-recheck");
+    // 先生成有效身份
+    const first = await initializeInstallationIdentity({ dataDir: dir });
+    // 制造陈旧锁（身份仍然存在）
+    await seedStaleLock(dir);
+    const second = await initializeInstallationIdentity({ dataDir: dir, timeoutMs: 5000 });
+    assert.equal(second.installationId, first.installationId, "已有身份时必须复用，不得重建");
+    // 快路径直接复用已有身份，不触碰锁文件（陈旧锁保留到真正需要初始化时才回收）。
+    const entries = await readdir(dir);
+    assert.equal(entries.filter((n) => n === "installation.json").length, 1, "不得重建出第二份身份");
+  });
+
+  await check("23 陈旧锁 + 身份文件不可读时明确失败，不静默生成第二个身份", async () => {
+    const dir = path.join(tempRoot, "stale-reclaim-fail");
+    await mkdir(dir, { recursive: true });
+    // installation.json 是一个目录：读取身份时报 EISDIR/错误，明确失败而非静默覆盖。
+    await mkdir(path.join(dir, "installation.json"), { recursive: true });
+    const lock = await seedStaleLock(dir);
+    assert.ok(existsSync(lock), "陈旧锁应存在");
+    await assert.rejects(
+      () => initializeInstallationIdentity({ dataDir: dir, timeoutMs: 2000 }),
+      /EISDIR|INSTALLATION_IDENTITY_CORRUPT|invalid JSON|not an object/i
+    );
+    // 不得凭空生成一份新身份文件覆盖损坏状态
+    const st = await stat(path.join(dir, "installation.json"));
+    assert.equal(st.isDirectory(), true, "不得用新身份覆盖不可读的身份路径");
   });
 
 } finally {
