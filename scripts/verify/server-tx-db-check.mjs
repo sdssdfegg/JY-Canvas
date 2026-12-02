@@ -62,7 +62,7 @@ const check = async (name, task) => {
 
 const {
   openDatabase, closeDatabase, withTransaction,
-  describeDatabase, resolveDatabasePath
+  describeDatabase, resolveDatabasePath, checkIntegrity
 } = await import("../../server/core/tx-db/database.js");
 const {
   insertAsset, getAsset, updateAssetState,
@@ -318,6 +318,44 @@ try {
     assert.equal(rB.wrote.length, okIds.length);
     const observer = openDatabase({ databasePath: failPath });
     for (const id of [...failIds, ...okIds]) assert.ok(getAsset(observer, id), "两批数据都应落库: " + id);
+    closeDatabase(observer);
+  });
+
+  await check("I4 真并发·并发初始化：两个 Worker 默认 runMigration:true 同时初始化全新库（FINAL-CHECK-FIX）", async () => {
+    // 全新数据库文件，绝不能由主线程预初始化——两个 worker 必须各自真实执行迁移。
+    const initPath = path.join(tempRoot, "concurrent-init.sqlite");
+    assert.equal(existsSync(initPath), false, "测试库必须是全新文件");
+
+    // 两个 Worker 各自打开独立连接、默认 runMigration:true，几乎同时初始化。
+    const [rA, rB] = await Promise.all([
+      runWorker({ dbPath: initPath, scenario: "concurrent-init" }),
+      runWorker({ dbPath: initPath, scenario: "concurrent-init" })
+    ]);
+    assert.equal(rA.ok, true, "worker A 初始化失败: " + JSON.stringify(rA));
+    assert.equal(rB.ok, true, "worker B 初始化失败: " + JSON.stringify(rB));
+    assert.equal(Number(rA.sawAssets?.[0]?.version), SCHEMA_VERSION);
+    assert.equal(Number(rB.sawAssets?.[0]?.version), SCHEMA_VERSION);
+
+    // 最终状态检查（用只读方式打开，不再触发迁移）
+    const observer = openDatabase({ databasePath: initPath, runMigration: false });
+    // 1) 每个版本仅一条记录
+    const versionRows = observer.prepare("SELECT version, COUNT(*) AS n FROM schema_migrations GROUP BY version ORDER BY version").all();
+    assert.equal(versionRows.length, SCHEMA_VERSION, "版本数应等于 SCHEMA_VERSION");
+    for (const row of versionRows) {
+      assert.equal(Number(row.n), 1, "版本 " + row.version + " 应仅有一条记录，实际 " + row.n);
+    }
+    // 2) SCHEMA_VERSION 正确（取最大值）
+    assert.equal(Number(observer.prepare("SELECT MAX(version) AS v FROM schema_migrations").get().v), SCHEMA_VERSION);
+    // 3) 六张业务表全部存在
+    const desc = describeDatabase(observer);
+    assert.equal(desc.requiredTablesPresent, true, "六张表应全部存在: " + desc.tables.join(","));
+    for (const t of TABLE_NAMES) assert.ok(desc.tables.includes(t), "缺少表: " + t);
+    // 4) 外键约束仍然有效
+    assert.throws(() => withTransaction(observer, (tx) => appendOperationEvent(tx, {
+      operationId: "no-such-operation", toStatus: "x", event: "fk-probe"
+    })), /FOREIGN KEY/i, "外键约束应仍然生效");
+    // 5) integrity_check 返回 ok
+    assert.equal(checkIntegrity(observer), true);
     closeDatabase(observer);
   });
 

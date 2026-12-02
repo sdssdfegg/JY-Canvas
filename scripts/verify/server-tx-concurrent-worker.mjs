@@ -12,9 +12,10 @@ try {
 
   // 每个 worker 线程在此立即打开自己的独立连接并开始执行；
   // 主线程用 Promise.all 同时 spawn 多个 worker，天然并行（真并发，非同步调用伪装）。
-  // 并发测试聚焦「写入竞争」：DB 由主线程在 spawn 前预初始化，
-  // worker 只打开已有库（runMigration:false），避免初始化竞态污染写入竞争的断言。
-  const db = openDatabase({ databasePath: dbPath, runMigration: false });
+  // - concurrent-init 场景：用默认 runMigration:true 初始化全新库，验证并发初始化竞态。
+  // - 其余写入竞争场景：DB 由主线程在 spawn 前预初始化，worker 只打开已有库(runMigration:false)。
+  const isInit = scenario === "concurrent-init";
+  const db = openDatabase(isInit ? { databasePath: dbPath } : { databasePath: dbPath, runMigration: false });
   const result = { worker: scenario, ok: true, wrote: [], error: null, sawAssets: [] };
 
   // SQLite 并发下可能出现瞬态 readonly/busy/locked（WAL 初始化竞态），
@@ -32,7 +33,12 @@ try {
   };
 
   try {
-    if (scenario === "distinct-assets") {
+    if (scenario === "concurrent-init") {
+      // 用默认 runMigration:true 打开全新数据库并正常关闭。
+      // 不加重试：两个 worker 同时初始化必须都成功，任何竞态都要真实暴露。
+      const version = db.prepare("SELECT MAX(version) AS v FROM schema_migrations").get()?.v;
+      result.sawAssets = [{ version: Number(version) }];
+    } else if (scenario === "distinct-assets") {
       // 每个 worker 写自己那批不同 assetId 的记录。
       for (const id of ids) {
         withRetry(() => withTransaction(db, (tx) => insertAsset(tx, {

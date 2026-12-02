@@ -499,6 +499,12 @@ const FAST_ORDER = [
  */
 const TOOLS = [
   "speed-investigation",
+  // SERVER-TX-R1A：Worker Thread 辅助模块，只由 server-tx-db-check.mjs 以
+  // `new Worker(workerScript, ...)` 方式加载执行，本身不是独立测试。
+  // 直接当脚本跑会因 parentPort 为 null 而在 postMessage 处报错；
+  // 放进 TOOLS 让 discoverRunnable→orderScripts 排除它（run-all-check 的
+  // 「顺序表覆盖所有磁盘脚本」断言已允许 TOOLS 成员不进 ORDER）。
+  "server-tx-concurrent-worker",
   // V11-RF-055 交付物：前端「块级克隆」advisory 档（只报不记账，恒以 0 退出）。
   // 放在 TOOLS 而不是 ORDER，理由与上面一致：它**不做断言**（不参与 ok、不写进
   // duplicateCount、不进基线、不影响 lint 棘轮），进断言顺序表只会让每次 run-all
