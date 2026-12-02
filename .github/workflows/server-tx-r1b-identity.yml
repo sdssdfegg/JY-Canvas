@@ -1,0 +1,69 @@
+name: SERVER-TX-R1B Local Identity (Node 24 Ubuntu + Windows)
+
+# SERVER-TX-R1B-LOCAL-IDENTITY 专项验证。
+# 在 Node 24 Ubuntu / Windows Runner 上真实运行安装身份专项 + R1A 回归，
+# 并在 Windows 上验证 build / build:assets / release:win 与 SEA 产物。
+# 不创建 PR、不合并、不改 main、不发正式版。
+
+on:
+  push:
+    branches:
+      - feat/server-tx-r1b-local-identity
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  identity-ubuntu:
+    name: Node 24 · Ubuntu · R1B identity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Runtime info
+        run: |
+          node -v
+          npm -v
+      - run: npm ci
+      - name: R1B 安装身份专项测试（真 Worker 并发）
+        run: node scripts/verify/server-tx-r1b-identity-check.mjs
+      - name: R1A 回归专项
+        run: node scripts/verify/server-tx-db-check.mjs
+
+  identity-windows:
+    name: Node 24 · Windows · R1B identity + release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Runtime info
+        shell: pwsh
+        run: |
+          node -v
+          npm -v
+      - run: npm ci
+      - name: R1B 安装身份专项测试（真 Worker 并发）
+        run: node scripts/verify/server-tx-r1b-identity-check.mjs
+      - name: R1A 回归专项
+        run: node scripts/verify/server-tx-db-check.mjs
+      - name: npm run check（记录历史失败）
+        continue-on-error: true
+        run: npm run check
+      - name: npm run build
+        run: npm run build
+      - name: npm run build:assets
+        run: npm run build:assets
+      - name: npm run release:win（记录历史失败）
+        continue-on-error: true
+        shell: pwsh
+        run: npm run release:win
+      - name: 发布产物数据库运行验证（SEA + node:sqlite）
+        shell: pwsh
+        run: node scripts/verify/server-tx-release-smoke.mjs
