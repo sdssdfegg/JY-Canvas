@@ -31,6 +31,8 @@ jobs:
       - run: npm ci
       - name: R1B 安装身份专项测试（真 Worker 并发）
         run: node scripts/verify/server-tx-r1b-identity-check.mjs
+      - name: R1B 确定性屏障竞争测试（真 initialize + 精确交错）
+        run: node scripts/verify/server-tx-r1b-barrier-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
 
@@ -51,6 +53,8 @@ jobs:
       - run: npm ci
       - name: R1B 安装身份专项测试（真 Worker 并发）
         run: node scripts/verify/server-tx-r1b-identity-check.mjs
+      - name: R1B 确定性屏障竞争测试（真 initialize + 精确交错）
+        run: node scripts/verify/server-tx-r1b-barrier-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
       - name: npm run check（记录历史失败）
