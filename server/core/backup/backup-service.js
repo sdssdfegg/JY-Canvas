@@ -105,7 +105,7 @@ function sha256Bytes(bytes) {
 // 校验一份已落盘的备份目录：manifest 完整、所有清单文件存在且 size/sha256 匹配、
 // 数据库可打开且 integrity_check=ok、版本/表结构可用。
 // 返回 { ok, checks, errors } —— 明确区分各维度，不把某一项通过当成整体通过。
-export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
+export async function verifyBackupDir(backupDir, { expectedKind, backupRoot } = {}) {
   const errors = [];
   const checks = {
     manifestValid: false,
@@ -115,11 +115,13 @@ export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
     schemaValid: false,
     filesComplete: false
   };
-  // 符号链接安全（最后一轮）：在读任何文件之前，先确认 backupDir 本身、
-  // backupDir 到根的路径、以及 manifest.json 本身都不是符号链接，
-  // 否则 readFile 会跟随链接读到备份目录之外的文件。
+  // 符号链接安全：在读任何文件之前，先确认 backupRoot 本身、kind/id 目录、
+  // backupDir 到 manifest.json 的所有组件都不是符号链接，否则 readFile 会跟随
+  // 链接读到备份目录之外的文件（P0-1：root 自身也必须检查）。
+  // backupRoot 由调用方显式传入；未传时按 backupRoot/kind/id 结构推断父两级。
   try {
-    await assertNoSymlinksAbsolute(path.dirname(backupDir), backupDir, "backupDir");
+    const verifyRoot = backupRoot ? path.resolve(backupRoot) : path.dirname(path.dirname(backupDir));
+    await assertNoSymlinksAbsolute(verifyRoot, backupDir, "backupRoot->backupDir");
     await assertNoSymlinksInPath(backupDir, MANIFEST_FILENAME, "manifest.json");
   } catch (error) {
     errors.push("symlink: " + error.message);
@@ -326,7 +328,7 @@ export async function createBackup({
     await writeFile(path.join(tempDir, MANIFEST_FILENAME), JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
     // 5) 落盘后完整校验（含 DB 可打开/完整性/结构）。
-    const verification = await verifyBackupDir(tempDir, { expectedKind: kind });
+    const verification = await verifyBackupDir(tempDir, { expectedKind: kind, backupRoot });
     if (!verification.ok) {
       throw new Error("BACKUP_VERIFY_FAILED: " + verification.errors.join("; "));
     }

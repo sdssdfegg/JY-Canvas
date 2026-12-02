@@ -47,6 +47,13 @@ export async function restoreBackup({
   keepRollback = true
 } = {}) {
   const backupRoot = resolveBackupRoot(backupRootOverride, dataDir);
+  // P0-1：在解析/探测备份目录之前，先确认 backupRoot 自身不是符号链接，
+  // 避免 resolveBackupDir 的 stat 经链接探测到外部目录（不允许通过链接读取外部备份）。
+  try {
+    await assertNoSymlinksAbsolute(backupRoot, backupRoot, "backupRoot");
+  } catch (error) {
+    return { ok: false, stages: { backupVerified: false, databaseOpenable: false, databaseIntegrity: false, schemaValid: false, assetsComplete: false, overallSuccess: false }, error: "RESTORE_BACKUP_INVALID: " + error.message, rollbackErrors: [], rollbackSucceeded: true };
+  }
   const backupDir = await resolveBackupDir(backupRoot, backupId);
   const lock = await acquireBackupLock(backupRoot);
 
@@ -70,7 +77,7 @@ export async function restoreBackup({
     // 符号链接：从 backupRoot 到 backupDir 的 kind/id 组件不得为链接，
     // 防止解析越出 backupRoot（额外审查项）。
     await assertNoSymlinksAbsolute(backupRoot, backupDir, "backupDir-from-root");
-    const verification = await verifyBackupDir(backupDir);
+    const verification = await verifyBackupDir(backupDir, { backupRoot });
     if (!verification.ok) throw new Error("RESTORE_BACKUP_INVALID: " + verification.errors.join("; "));
     stages.backupVerified = true;
     const manifest = verification.manifest;

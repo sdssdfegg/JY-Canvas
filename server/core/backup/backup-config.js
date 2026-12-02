@@ -103,8 +103,23 @@ export function assertSafeRelativePath(relative, baseDir, label = "path") {
 // root 参数必须是已经词法校验过的基准目录。relative 必须是安全相对路径
 // （先经 assertSafeRelativePath），不接受 .. / 绝对路径。
 export async function assertNoSymlinksInPath(root, relative, label = "path") {
+  const rootResolved = path.resolve(root);
+  // P0-1：必须先用 lstat 检查 root 本身。词法上 root 是基准，但它自身也可能是
+  // 指向外部目录的符号链接；不检查就会沿链接进入备份目录之外（独立审查发现）。
+  // root 不存在时沿用原有约定：直接返回，交给调用方的 stat/readFile 明确失败。
+  let rootStat;
+  try {
+    rootStat = await safeLstat(rootResolved);
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  if (rootStat.isSymbolicLink()) {
+    throw new Error(`BACKUP_SYMLINK_FORBIDDEN: ${label} root is symlink: ${rootResolved}`);
+  }
+
   const segments = String(relative).replace(/\\/g, "/").split("/").filter((s) => s && s !== ".");
-  let current = path.resolve(root);
+  let current = rootResolved;
   for (const seg of segments) {
     current = path.join(current, seg);
     let st;

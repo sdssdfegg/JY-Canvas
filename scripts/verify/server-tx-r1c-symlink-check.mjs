@@ -4,7 +4,7 @@
 // 改用受控 lstat 注入验证检测逻辑（不伪称完成真实 Windows 符号链接测试）。
 
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, lstat, readdir, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -101,36 +101,68 @@ async function realSymlinkAttack(name, setup) {
   }
 }
 
-// 受控 lstat 注入攻击（Windows 无法真实创建符号链接时使用）。
-// 用子进程设置 JINGYIN_R1C_SYMLINK_TEST=1（模块加载时读取该常量，生产不设置即完全关闭）。
-async function injectedSymlinkAttack(name, targetFragment) {
+// 受控 lstat 注入攻击（P1-1 修复）：注入函数接收实际检查路径，只有目标组件
+// 匹配 targetFragment 时才返回 isSymbolicLink=true，其余组件返回 null（走真实 lstat）。
+// 同时记录所有被检查路径，证明「检查确实走到目标组件」而非第一个组件就失败。
+// 用子进程设置 JINGYIN_R1C_SYMLINK_TEST=1（生产不设置即完全关闭）。
+async function injectedSymlinkAttack(name, { targetFragment, relative, label }) {
   const ctx = await makeBackup(name);
   const script = `
-    import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
     import path from "node:path";
     import { assertNoSymlinksInPath, _r1cSetSymlinkTestOverride } from "./server/core/backup/backup-config.js";
-    import { verifyBackupDir } from "./server/core/backup/backup-service.js";
     const backupDir = ${JSON.stringify(ctx.b.backupDir)};
-    const frag = ${JSON.stringify(targetFragment)};
-    // 对每个被检查的路径组件都判定为符号链接：验证「任一组件为链接即拒绝」的语义。
-    // frag 仅用于标识场景（注入本身不依赖平台相关的路径分隔符）。
-    void frag;
-    _r1cSetSymlinkTestOverride(() => ({ isSymbolicLink: () => true }));
-    let direct = false;
-    try { await assertNoSymlinksInPath(backupDir, path.join("database", "server-tx.sqlite"), "injected"); }
-    catch (e) { direct = /BACKUP_SYMLINK_FORBIDDEN/.test(e.message); }
-    const v = await verifyBackupDir(backupDir);
-    console.log("RESULT_JSON=" + JSON.stringify({ direct, verifyOk: v.ok, errors: v.errors }));
+    const backupRoot = ${JSON.stringify(ctx.backupRoot)};
+    const fragRaw = ${JSON.stringify(targetFragment)};
+    // __ROOT_ID__ 在子进程中解析为实际 backupDir 的末段（用于精确命中 root 组件）。
+    const frag = fragRaw === "__ROOT_ID__" ? path.basename(backupDir) : fragRaw;
+    const relative = ${JSON.stringify(relative)};
+    const label = ${JSON.stringify(label || "injected")};
+
+    // 把路径规范为分隔符无关的段数组；目标片段需作为后缀连续段匹配（精确组件）。
+    const segs = (p) => String(p).replace(/\\\\/g, "/").split("/").filter(Boolean);
+    const fragSegs = segs(frag);
+    const endsWithFrag = (p) => {
+      const s = segs(p);
+      if (s.length < fragSegs.length) return false;
+      return fragSegs.every((f, i) => s[s.length - fragSegs.length + i] === f);
+    };
+
+    const checked = [];
+    let matchedCount = 0;
+    // 只有目标组件返回 isSymbolicLink=true；其余组件返回「模拟正常文件/目录」
+    // （isSymbolicLink=false），确保检查能走到目标组件而不被 ENOENT 提前中断。
+    _r1cSetSymlinkTestOverride((target) => {
+      checked.push(String(target));
+      if (endsWithFrag(target)) { matchedCount += 1; return { isSymbolicLink: () => true }; }
+      return { isSymbolicLink: () => false };
+    });
+
+    let error = null;
+    try { await assertNoSymlinksInPath(backupDir, relative, label); }
+    catch (e) { error = e.message; }
+    console.log("RESULT_JSON=" + JSON.stringify({ checked, matchedCount, error }));
   `;
   const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
     cwd: repoRoot, env: { ...process.env, JINGYIN_R1C_SYMLINK_TEST: "1" }, timeout: 60000
   });
   const line = stdout.split("\n").find((l) => l.startsWith("RESULT_JSON="));
   const r = JSON.parse(line.slice("RESULT_JSON=".length));
-  assert.equal(r.direct, true, "直接检测应识别注入的符号链接");
-  assert.equal(r.verifyOk, false, "verify 应拒绝注入符号链接的备份");
-  assert.ok(r.errors.some((e) => /symlink/i.test(e)), "应报告 symlink: " + r.errors.join(";"));
+  // P1-1 关键断言：目标片段必须真正被匹配到，且检查确实经过它。
+  assert.ok(r.matchedCount >= 1, "targetFragment 必须参与匹配并命中具体组件，checked=" + JSON.stringify(r.checked));
+  assert.match(r.error || "", /BACKUP_SYMLINK_FORBIDDEN/, "应在目标组件拒绝: " + r.error);
+  // 证明非目标组件被正常检查（即没有在第一个组件就无条件失败）：
+  // 除 root-inj（目标就是 root，检查在 root 处即停止）外，checked 中必须包含
+  // 目标之外的路径（如 root backupDir 本身），证明其余组件走真实 lstat 未被误判。
+  if (targetFragment !== "__ROOT_ID__") {
+    const nonTarget = r.checked.filter((p) => {
+      const norm = String(p).replace(/\\/g, "/");
+      const frag = targetFragment.replace(/\\/g, "/");
+      return !norm.endsWith(frag);
+    });
+    assert.ok(nonTarget.length >= 1, "必须检查过目标之外的组件（证明非全量 true）: " + JSON.stringify(r.checked));
+  }
   await sentinelEvidence(ctx);
+  return r;
 }
 
 try {
@@ -235,18 +267,106 @@ try {
     await sentinelEvidence(ctx);
   });
 
-  // ===== 注入验证（Windows 无法真实创建符号链接时的等价逻辑验证）=====
+  // ===== backupRoot / kind / id 符号链接真实攻击（A-E）=====
+  // A-E 辅助：构造「备份根路径上的某一级是符号链接」场景，然后 verify + restore 都应拒绝。
+  async function backupRootAttack(name, setupFn) {
+    const ctx = await makeBackup(name);
+    const attack = await setupFn(ctx);
+    const v = await backupService.verifyBackupDir(attack.verifyDir, attack.verifyOpts || {});
+    assert.equal(v.ok, false, "攻击备份根路径必须被 verify 拒绝");
+    assert.ok(v.errors.some((e) => /symlink/i.test(e)), "verify 应报告 symlink: " + v.errors.join(";"));
+    const r = await restoreService.restoreBackup({ dataDir: ctx.dataDir, backupId: attack.backupId || ctx.b.manifest.id, backupRoot: attack.backupRoot });
+    assert.equal(r.ok, false, "攻击备份根路径必须被 restore 拒绝: " + JSON.stringify(r));
+    await sentinelEvidence(ctx);
+    // 不允许向外部目标写入恢复文件：外部目录除 setup 放置的内容外不得多出安装身份等恢复痕迹。
+    assert.equal(existsSync(path.join(attack.externalDir || ctx.outside, "installation.json")), false, "不得向外部写入恢复文件");
+    return { ctx, v, r };
+  }
+
+  await check("A backupRoot 本身是指向外部目录的符号链接 → verify+restore 拒绝", async () => {
+    if (!canSymlink) return skip("当前平台无法创建真实符号链接，改用注入验证见 root-inj");
+    await backupRootAttack("root-A", async (ctx) => {
+      const external = path.join(ctx.outside, "root-A-external");
+      await mkdir(path.join(external, "manual"), { recursive: true });
+      // 把备份挪到外部目录，原 backupRoot 换成指向外部的符号链接。
+      const srcId = path.basename(ctx.b.backupDir);
+      await rename(ctx.b.backupDir, path.join(external, "manual", srcId));
+      await rm(ctx.backupRoot, { recursive: true, force: true });
+      await symlink(external, ctx.backupRoot, "dir");
+      return { verifyDir: path.join(ctx.backupRoot, "manual", srcId), backupRoot: ctx.backupRoot, externalDir: external };
+    });
+  });
+
+  await check("B backupRoot 下 kind 目录是符号链接 → verify+restore 拒绝", async () => {
+    if (!canSymlink) return skip("当前平台无法创建真实符号链接，改用注入验证见 database-inj/dir-inj");
+    await backupRootAttack("root-B", async (ctx) => {
+      const externalKind = path.join(ctx.outside, "root-B-kind");
+      await mkdir(externalKind, { recursive: true });
+      const kindDir = path.join(ctx.backupRoot, "manual");
+      const srcId = path.basename(ctx.b.backupDir);
+      await rename(path.join(kindDir, srcId), path.join(externalKind, srcId));
+      await rm(kindDir, { recursive: true, force: true });
+      await symlink(externalKind, kindDir, "dir");
+      return { verifyDir: path.join(kindDir, srcId), backupRoot: ctx.backupRoot, externalDir: externalKind };
+    });
+  });
+
+  await check("C backupRoot 下 backupId 目录是符号链接 → verify+restore 拒绝", async () => {
+    if (!canSymlink) return skip("当前平台无法创建真实符号链接，改用注入验证见 root-inj");
+    await backupRootAttack("root-C", async (ctx) => {
+      const externalId = path.join(ctx.outside, "root-C-id");
+      await mkdir(externalId, { recursive: true });
+      const idDir = ctx.b.backupDir;
+      for (const f of await readdir(idDir)) await rename(path.join(idDir, f), path.join(externalId, f));
+      await rm(idDir, { recursive: true, force: true });
+      await symlink(externalId, idDir, "dir");
+      return { verifyDir: idDir, backupRoot: ctx.backupRoot, externalDir: externalId };
+    });
+  });
+
+  await check("D 正常 backupRoot + 正常 backupDir 必须通过 verify + restore", async () => {
+    const ctx = await makeBackup("root-D");
+    const v = await backupService.verifyBackupDir(ctx.b.backupDir, { backupRoot: ctx.backupRoot });
+    assert.equal(v.ok, true, JSON.stringify(v.errors));
+    await writeFile(path.join(ctx.dataDir, "asset.txt"), "CHANGED");
+    const r = await restoreService.restoreBackup({ dataDir: ctx.dataDir, backupId: ctx.b.manifest.id, backupRoot: ctx.backupRoot });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(await readFile(path.join(ctx.dataDir, "asset.txt"), "utf8"), "ASSET-DATA");
+    await sentinelEvidence(ctx);
+  });
+
+  await check("E verify 与 restore 均拒绝非法备份根路径（root/kind/id 组合断言）", async () => {
+    if (!canSymlink) return skip("当前平台无法创建真实符号链接，改用注入验证见 root-inj");
+    // 复用 C 场景：backupId 目录为链接时，verify 与 restore 都必须拒绝（已由 C 内部断言），
+    // 这里再做一次显式组合验证，确保两条入口都非「只校验其一」。
+    const res = await backupRootAttack("root-E", async (ctx) => {
+      const externalId = path.join(ctx.outside, "root-E-id");
+      await mkdir(externalId, { recursive: true });
+      const idDir = ctx.b.backupDir;
+      for (const f of await readdir(idDir)) await rename(path.join(idDir, f), path.join(externalId, f));
+      await rm(idDir, { recursive: true, force: true });
+      await symlink(externalId, idDir, "dir");
+      return { verifyDir: idDir, backupRoot: ctx.backupRoot, externalDir: externalId };
+    });
+    assert.equal(res.v.ok, false, "verify 必须拒绝");
+    assert.equal(res.r.ok, false, "restore 必须拒绝");
+  });
+
+  // ===== 注入验证（P1-1：逐路径组件精确匹配）=====
+  // 每个用例仅让指定组件返回 isSymbolicLink=true，其余走真实 lstat；
+  // 并断言 targetFragment 真正命中、且检查经过目标之外的组件。
   const injCases = [
-    ["A-inj", "database/server-tx.sqlite"],
-    ["B-inj", "database"],
-    ["C-inj", "server-tx.sqlite"],
-    ["D-inj", "manifest.json"],
-    ["E-inj", "data/asset.txt"],
-    ["F-inj", "data/nested/link"]
+    ["root-inj", { targetFragment: "__ROOT_ID__", relative: "database/server-tx.sqlite", label: "root-component" }],
+    ["manifest-inj", { targetFragment: "manifest.json", relative: "manifest.json", label: "manifest" }],
+    ["database-inj", { targetFragment: "server-tx.sqlite", relative: "database/server-tx.sqlite", label: "database" }],
+    ["file-inj", { targetFragment: "asset.txt", relative: "data/asset.txt", label: "data-file" }],
+    ["dir-inj", { targetFragment: "data", relative: "data/asset.txt", label: "data-dir" }],
+    ["nested-inj", { targetFragment: "nested/link", relative: "data/nested/link/sentinel.txt", label: "nested-dir" }]
   ];
-  for (const [name, frag] of injCases) {
-    await check(name + " 受控 lstat 注入验证符号链接检测逻辑", async () => {
-      await injectedSymlinkAttack(name, frag);
+  for (const [name, cfg] of injCases) {
+    await check(name + " 受控 lstat 注入（仅目标组件命中）", async () => {
+      const r = await injectedSymlinkAttack(name, cfg);
+      console.log("    命中组件数=" + r.matchedCount + " 检查路径=" + JSON.stringify(r.checked));
     });
   }
 
