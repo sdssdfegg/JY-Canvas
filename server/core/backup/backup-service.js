@@ -19,12 +19,13 @@ import {
   open, readFile, writeFile, mkdir, readdir, rm, rename, stat, copyFile
 } from "node:fs/promises";
 import path from "node:path";
+import { dataDir as defaultDataDir } from "../app-paths.js";
 import { openDatabase, closeDatabase, checkIntegrity, describeDatabase, resolveDatabasePath } from "../tx-db/database.js";
 import { SCHEMA_VERSION, TABLE_NAMES } from "../tx-db/schema.js";
 import {
   BACKUP_SCHEMA_VERSION, DEFAULT_DAILY_KEEP, DEFAULT_WEEKLY_KEEP,
   MANIFEST_FILENAME, DATABASE_SUBDIR, DATA_SUBDIR, KINDS,
-  resolveBackupRoot, generateBackupId, applyRetention
+  resolveBackupRoot, generateBackupId, applyRetention, assertSafeRelativePath
 } from "./backup-config.js";
 import { acquireBackupLock } from "./backup-lock.js";
 
@@ -53,13 +54,29 @@ async function walkFiles(root, dbFileName) {
         await visit(abs, rel);
       } else if (entry.isFile()) {
         const st = await stat(abs);
-        result.push({ relative: rel, size: st.size });
+        // P1-3：初始清单就记录源文件的 size + SHA256，作为一致性基线。
+        result.push({ relative: rel, size: st.size, sha256: await sha256File(abs) });
       }
       // 符号链接 / 其它类型跳过（不跟随，避免越界读到 dataDir 之外）。
     }
   }
   await visit(root, "");
   return result.sort((a, b) => a.relative.localeCompare(b.relative));
+}
+
+// ============ 测试专用一致性 hook（P1-3，默认关闭）============
+// 仅在 JINGYIN_R1C_TEST_HOOKS=1 时生效；用于确定性制造「复制前/复制中/复制后」文件变化。
+// hook 只被备份流程在固定点调用，不影响生产（生产变量不存在，全是 no-op）。
+const R1C_TEST_HOOKS_ENABLED = process.env.JINGYIN_R1C_TEST_HOOKS === "1";
+let activeR1cHooks = null;
+export function _r1cInstallTestHooks(hooks) {
+  if (!R1C_TEST_HOOKS_ENABLED) throw new Error("R1C_TEST_HOOKS_DISABLED");
+  activeR1cHooks = hooks || null;
+}
+async function r1cHook(name, payload) {
+  if (R1C_TEST_HOOKS_ENABLED && typeof activeR1cHooks?.[name] === "function") {
+    await activeR1cHooks[name](payload);
+  }
 }
 
 export async function sha256File(filePath) {
@@ -110,10 +127,20 @@ export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
   else errors.push("backupVersion mismatch: " + manifest.backupVersion);
   if (expectedKind && manifest.kind !== expectedKind) errors.push("kind mismatch: " + manifest.kind);
 
-  // 文件清单校验（含数据库文件）。
+  // 文件清单校验（含数据库文件）。每条路径先做严格安全校验（P0-2）：
+  // 非法路径立即失败，绝不允许读取备份目录之外的文件。
   let filesOk = true;
   for (const entry of manifest.files || []) {
-    const abs = path.join(backupDir, entry.path);
+    let abs;
+    try {
+      abs = assertSafeRelativePath(entry?.path, backupDir, "entry.path");
+      if (entry?.dataRelative != null) {
+        // dataRelative 也必须安全（即使本函数不直接使用它，也拒绝带毒清单）。
+        assertSafeRelativePath(entry.dataRelative, path.join(backupDir, DATA_SUBDIR), "entry.dataRelative");
+      }
+    } catch (error) {
+      filesOk = false; errors.push("unsafe path: " + error.message); continue;
+    }
     try {
       const st = await stat(abs);
       if (st.size !== entry.size) { filesOk = false; errors.push("size mismatch: " + entry.path); continue; }
@@ -125,8 +152,24 @@ export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
   }
   checks.filesComplete = filesOk;
 
-  // 数据库可打开 + 完整性 + 表结构（从备份目录内的数据库文件）。
-  const dbFile = path.join(backupDir, DATABASE_SUBDIR, path.basename(manifest.database || "server-tx.sqlite"));
+  // 数据库文件路径固定在备份数据库子目录内（P0-2）：只取 basename 并再次安全校验，
+  // 不允许 manifest.database 指向备份目录外的任意文件。
+  let dbFile;
+  try {
+    // manifest.database 必须是「database/<安全文件名>」，不接受任意路径/越界/盘符。
+    const dbRef = String(manifest.database || "");
+    if (!dbRef) throw new Error("BACKUP_UNSAFE_PATH: manifest.database empty");
+    // 原始引用本身必须是安全的相对路径（含子目录），拒绝 .. / 绝对 / UNC 等。
+    assertSafeRelativePath(dbRef, backupDir, "manifest.database");
+    const dbRel = path.join(DATABASE_SUBDIR, path.basename(dbRef));
+    if (dbRel !== dbRef.replace(/\\/g, "/").replace(/\//g, path.sep)) {
+      throw new Error("BACKUP_UNSAFE_PATH: manifest.database must be inside " + DATABASE_SUBDIR);
+    }
+    dbFile = assertSafeRelativePath(dbRel, backupDir, "manifest.database(resolved)");
+  } catch (error) {
+    errors.push("unsafe database path: " + error.message);
+    return { ok: false, checks, errors, manifest };
+  }
   let db = null;
   try {
     db = openDatabase({ databasePath: dbFile, runMigration: false, integrityCheck: false });
@@ -153,7 +196,8 @@ export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
 
 // 创建备份。返回 { ok, backupDir, manifest, checks }；失败抛错（不返回表面成功）。
 export async function createBackup({
-  dataDir,
+  // 生产默认：直接用 app-paths 的真实 dataDir，不依赖调用方传参（P0-1）。
+  dataDir = defaultDataDir,
   backupRoot: backupRootOverride,
   databasePath: databasePathOverride,
   kind = "manual",
@@ -202,16 +246,48 @@ export async function createBackup({
       const src = path.join(dataDir, entry.relative);
       const dstRel = path.join(DATA_SUBDIR, entry.relative);
       const dst = path.join(tempDir, dstRel);
+      // P1-3：复制前再次读取源 size+sha（与初始清单比对），捕获「扫描后被修改」。
+      await r1cHook("beforeCopy", { relative: entry.relative, src });
+      const srcStatBefore = await stat(src);
+      const srcShaBefore = await sha256File(src);
+      if (srcStatBefore.size !== entry.size || srcShaBefore !== entry.sha256) {
+        throw new Error("BACKUP_SOURCE_CHANGED_BEFORE_COPY: " + entry.relative);
+      }
       await mkdir(path.dirname(dst), { recursive: true });
       await copyFile(src, dst);
+      // P1-3：复制后校验目标 size+sha 与「初始源清单」一致——
+      // 不是只算目标自身哈希，而是确认目标 == 快照时刻的源。
+      await r1cHook("afterCopy", { relative: entry.relative, src, dst });
+      const dstStat = await stat(dst);
+      const dstSha = await sha256File(dst);
+      if (dstStat.size !== entry.size || dstSha !== entry.sha256) {
+        throw new Error("BACKUP_COPY_MISMATCH: " + entry.relative);
+      }
       manifestFiles.push({
         path: dstRel,
         dataRelative: entry.relative, // 明确的相对 dataDir 路径（跨平台恢复用）
         size: entry.size,
-        sha256: await sha256File(dst),
+        sha256: dstSha,
         kind: "data"
       });
     }
+
+    // P1-3：复制完成后重新扫描源目录，对比前后清单：
+    // 新增/删除/内容修改/大小变化任一发生即整份失败，不留 status=complete 的残缺备份。
+    const afterScan = await walkFiles(dataDir, dbFileName);
+    const beforeMap = new Map(files.map((f) => [f.relative, f]));
+    const afterMap = new Map(afterScan.map((f) => [f.relative, f]));
+    for (const rel of afterMap.keys()) {
+      if (!beforeMap.has(rel)) throw new Error("BACKUP_SOURCE_FILE_ADDED: " + rel);
+    }
+    for (const rel of beforeMap.keys()) {
+      const before = beforeMap.get(rel);
+      const after = afterMap.get(rel);
+      if (!after) throw new Error("BACKUP_SOURCE_FILE_REMOVED: " + rel);
+      if (after.size !== before.size) throw new Error("BACKUP_SOURCE_SIZE_CHANGED: " + rel);
+      if (after.sha256 !== before.sha256) throw new Error("BACKUP_SOURCE_CONTENT_CHANGED: " + rel);
+    }
+    await r1cHook("afterRescan", { before: files, after: afterScan });
 
     const backupId = generateBackupId(kind, now);
     const manifest = {

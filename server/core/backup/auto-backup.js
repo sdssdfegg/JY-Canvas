@@ -8,6 +8,7 @@
 
 import { readFile, writeFile, rename } from "node:fs/promises";
 import path from "node:path";
+import { dataDir as defaultDataDir } from "../app-paths.js";
 import { createBackup } from "./backup-service.js";
 import { resolveBackupRoot } from "./backup-config.js";
 
@@ -37,7 +38,8 @@ async function writeStateAtomic(statePath, state) {
 
 // 执行一次自动备份检查。返回 { ran, results, errors }，永不抛出到调用方。
 export async function maybeAutoBackup({
-  dataDir,
+  // 生产默认：app-paths 真实 dataDir；databasePath 不传时由 resolveDatabasePath 落到 dataDir。
+  dataDir = defaultDataDir,
   backupRoot: backupRootOverride,
   databasePath,
   now = Date.now(),

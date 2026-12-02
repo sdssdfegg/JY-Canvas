@@ -64,6 +64,36 @@ export function resolveBackupRoot(backupRootOverride, effectiveDataDir = dataDir
   return resolved;
 }
 
+// ============ manifest 路径安全（P0-2）============
+// 严格校验一个「相对路径」是否安全可解析到 baseDir 内。
+// 拒绝：空、绝对路径、盘符、UNC、.. 越界、混合分隔符、NUL、非法段。
+// 返回 path.resolve(baseDir, relative)；任何违规抛 BACKUP_UNSAFE_PATH。
+export function assertSafeRelativePath(relative, baseDir, label = "path") {
+  if (typeof relative !== "string" || relative.length === 0) {
+    throw new Error(`BACKUP_UNSAFE_PATH: ${label} empty`);
+  }
+  if (relative.includes("\0")) throw new Error(`BACKUP_UNSAFE_PATH: ${label} NUL`);
+  // 绝对路径 / 盘符路径 / UNC 路径（含混合分隔符的 UNC）。
+  if (path.isAbsolute(relative) || /^[A-Za-z]:/.test(relative) || /^[/\\]{2}/.test(relative)) {
+    throw new Error(`BACKUP_UNSAFE_PATH: ${label} absolute/drive/UNC: ${relative}`);
+  }
+  // 统一分隔符后逐段检查：不得有 .. / . / 空段。
+  const segments = relative.replace(/\\/g, "/").split("/");
+  for (const seg of segments) {
+    if (seg === ".." || seg === "." || seg === "") {
+      throw new Error(`BACKUP_UNSAFE_PATH: ${label} illegal segment: ${relative}`);
+    }
+  }
+  // 最终路径必须在 baseDir 内（path.relative 双向检查，考虑大小写/分隔符）。
+  const base = path.resolve(baseDir);
+  const resolved = path.resolve(base, relative);
+  const rel = path.relative(base, resolved);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`BACKUP_UNSAFE_PATH: ${label} escapes base: ${relative}`);
+  }
+  return resolved;
+}
+
 // 生成备份 id：时间戳 + 随机后缀，保证多任务并发不重名。
 export function generateBackupId(kind, now = Date.now(), random = Math.random().toString(16).slice(2, 10)) {
   if (!KINDS.includes(kind)) throw new Error("BACKUP_KIND_INVALID: " + kind);

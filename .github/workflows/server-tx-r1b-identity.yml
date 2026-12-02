@@ -35,6 +35,8 @@ jobs:
         run: node scripts/verify/server-tx-r1b-barrier-check.mjs
       - name: R1C 备份恢复基础设施专项（Node SQLite serialize 快照）
         run: node scripts/verify/server-tx-r1c-backup-check.mjs
+      - name: R1C 安全补强专项（默认参数 / 路径穿越 / 素材一致性）
+        run: node scripts/verify/server-tx-r1c-hardening-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
 
@@ -59,6 +61,8 @@ jobs:
         run: node scripts/verify/server-tx-r1b-barrier-check.mjs
       - name: R1C 备份恢复基础设施专项（Node SQLite serialize 快照）
         run: node scripts/verify/server-tx-r1c-backup-check.mjs
+      - name: R1C 安全补强专项（默认参数 / 路径穿越 / 素材一致性）
+        run: node scripts/verify/server-tx-r1c-hardening-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
       - name: npm run check（记录历史失败）
