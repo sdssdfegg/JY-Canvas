@@ -42,6 +42,8 @@ jobs:
         run: node scripts/verify/server-tx-r1c-symlink-check.mjs
       - name: TX-1 JSON→SQLite 迁移专项（A-P 真实迁移/恢复/切换）
         run: node scripts/verify/server-tx-tx1-migration-check.mjs
+      - name: TX-1 force 认领并发专项（busy 不得被绕过）
+        run: node scripts/verify/server-tx-tx1-force-claim-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
 
@@ -72,6 +74,8 @@ jobs:
         run: node scripts/verify/server-tx-r1c-symlink-check.mjs
       - name: TX-1 JSON→SQLite 迁移专项（A-P 真实迁移/恢复/切换）
         run: node scripts/verify/server-tx-tx1-migration-check.mjs
+      - name: TX-1 force 认领并发专项（busy 不得被绕过）
+        run: node scripts/verify/server-tx-tx1-force-claim-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
       - name: npm run check（记录历史失败）

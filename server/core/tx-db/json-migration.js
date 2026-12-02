@@ -16,7 +16,7 @@
 // 跨进程互斥由步骤 2 的 SQLite 写事务 CAS 提供（BEGIN IMMEDIATE + busy_timeout）。
 // 不使用自己另造的备份系统——步骤 3 复用 server/core/backup/backup-service.js。
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { openDatabase, closeDatabase, withTransaction } from "./database.js";
@@ -106,36 +106,55 @@ export function getMigrationState(db, domain = DETAIL_ASSETS_DOMAIN) {
   return db.prepare("SELECT * FROM json_migrations WHERE domain = ?").get(String(domain)) || null;
 }
 
-// 原子认领迁移权。返回 { claim: 'claimed' | 'skipped' | 'busy' | 'retry', state }。
-function claimMigration(db, domain, sourceSha, now) {
+// 原子认领迁移权。返回 { claim: 'claimed' | 'skipped' | 'busy', state, claimToken }。
+//
+// 状态机（判断与认领在同一 BEGIN IMMEDIATE 事务内完成）：
+//   completed + 源 sha 相同 → skipped（force 也不绕过，避免覆盖已完成数据）
+//   migrating 未超时       → busy（force 也 busy —— 修复 force 绕过 busy 的漏洞）
+//   migrating 已超时       → 仅 force=true 允许认领（用于崩溃残留恢复）；否则 busy
+//   failed / pending / 无记录 → 认领（正常重试）
+//
+// 认领成功后写入随机 claimToken；后续所有状态更新必须携带该 token 并校验，
+// 防止超时被抢占后旧进程覆盖新进程状态。
+export function claimMigration(db, domain, sourceSha, now, force = false) {
   return withTransaction(db, (tx) => {
     const state = getMigrationState(tx, domain);
     if (state?.status === "completed" && state.source_sha256 === sourceSha) {
-      return { claim: "skipped", state };
+      return { claim: "skipped", state, claimToken: null };
     }
-    if (state?.status === "migrating" && (now - Number(state.started_at || 0)) < STALE_MIGRATION_MS) {
-      return { claim: "busy", state };
+    if (state?.status === "migrating") {
+      const stale = (now - Number(state.started_at || 0)) >= STALE_MIGRATION_MS;
+      if (!stale) return { claim: "busy", state, claimToken: null }; // 未超时：任何情况都 busy
+      if (!force) return { claim: "busy", state, claimToken: null }; // 超时但非 force：保守 busy
+      // 超时 + force：允许认领（崩溃残留恢复）。
     }
-    // failed / stale-migrating / pending / none → 认领，attempts+1。
+    // failed / stale-migrating(force) / pending / none → 认领，attempts+1。
     const attempts = Number(state?.attempts || 0) + 1;
+    const claimToken = randomUUID();
     tx.prepare(`INSERT INTO json_migrations
-      (domain, status, source_path, source_sha256, last_error, attempts, started_at, updated_at)
-      VALUES (?, 'migrating', ?, ?, '', ?, ?, ?)
+      (domain, status, source_path, source_sha256, last_error, attempts, started_at, updated_at, claim_token)
+      VALUES (?, 'migrating', ?, ?, '', ?, ?, ?, ?)
       ON CONFLICT(domain) DO UPDATE SET
         status='migrating', source_path=excluded.source_path, source_sha256=excluded.source_sha256,
-        last_error='', attempts=excluded.attempts, started_at=excluded.started_at, updated_at=excluded.updated_at`)
-      .run(String(domain), String(detailAssetIndexFile), String(sourceSha), attempts, now, now);
-    return { claim: "claimed", state: getMigrationState(tx, domain) };
+        last_error='', attempts=excluded.attempts, started_at=excluded.started_at,
+        updated_at=excluded.updated_at, claim_token=excluded.claim_token`)
+      .run(String(domain), String(detailAssetIndexFile), String(sourceSha), attempts, now, now, claimToken);
+    return { claim: "claimed", state: getMigrationState(tx, domain), claimToken };
   });
 }
 
-function setState(db, domain, status, patch, now = Date.now()) {
+// 带 token 校验的状态更新。只有 claim_token 仍属于本进程才允许更新（changes!==1 抛错）。
+export function setState(db, domain, status, patch, claimToken, now = Date.now()) {
   withTransaction(db, (tx) => {
     const keys = Object.keys(patch);
     const sets = keys.map((k) => `${k}=?`).join(", ");
     const values = keys.map((k) => patch[k]);
-    tx.prepare(`UPDATE json_migrations SET status=?, updated_at=?${sets ? ", " + sets : ""} WHERE domain=?`)
-      .run(String(status), now, ...values, String(domain));
+    const info = tx.prepare(`UPDATE json_migrations SET status=?, updated_at=?${sets ? ", " + sets : ""}
+      WHERE domain=? AND claim_token=?`)
+      .run(String(status), now, ...values, String(domain), String(claimToken || ""));
+    if (Number(info.changes) !== 1) {
+      throw new Error("TX1_CLAIM_LOST: 迁移权已被其它进程接管，拒绝覆盖状态");
+    }
   });
 }
 
@@ -153,6 +172,7 @@ export async function migrateDetailAssetsToSqlite({
 } = {}) {
   if (!ownerId) throw new Error("TX1_OWNER_ID_REQUIRED");
   let db = null;
+  let claimToken = null;
   let stage = "open-db";
   try {
     db = openDatabase({ databasePath });
@@ -164,17 +184,16 @@ export async function migrateDetailAssetsToSqlite({
     const sourceSha = legacy.sourceSha;
 
     stage = "claim";
-    let claim = claimMigration(db, DETAIL_ASSETS_DOMAIN, sourceSha, now);
-    if (!force && claim.claim === "skipped") {
+    // 认领与状态判断在同一事务内完成；force 只影响「超时 migrating 残留」的恢复，
+    // 绝不绕过未超时的 migrating（busy 一律早返回，不备份、不写 SQLite）。
+    const claim = claimMigration(db, DETAIL_ASSETS_DOMAIN, sourceSha, now, force);
+    if (claim.claim === "skipped") {
       return { ok: true, status: "skipped", integrity: null, backupDir: null, stage: "claim" };
     }
-    if (!force && claim.claim === "busy") {
+    if (claim.claim === "busy") {
       return { ok: false, status: "busy", error: "TX1_MIGRATION_IN_PROGRESS", stage: "claim" };
     }
-    if (force) {
-      // force 仅用于测试重置：重新认领。
-      claim = { claim: "claimed", state: claim.state };
-    }
+    claimToken = claim.claimToken;
 
     stage = "backup";
     const backup = await createBackup({ dataDir, backupRoot, databasePath, kind: "manual" });
@@ -219,7 +238,7 @@ export async function migrateDetailAssetsToSqlite({
       checksum_json: sha256(Buffer.from(JSON.stringify(integrity))),
       last_error: "",
       completed_at: now
-    }, now);
+    }, claimToken, now);
 
     closeDatabase(db);
     db = null;
@@ -227,8 +246,8 @@ export async function migrateDetailAssetsToSqlite({
   } catch (error) {
     // 失败：记录 failed 状态；原 JSON 完全不动；可重试。
     if (db) {
-      try { setState(db, DETAIL_ASSETS_DOMAIN, "failed", { last_error: String(error?.message || error) }, now); }
-      catch { /* 状态写入失败不得掩盖原始错误 */ }
+      try { setState(db, DETAIL_ASSETS_DOMAIN, "failed", { last_error: String(error?.message || error) }, claimToken, now); }
+      catch { /* 状态写入失败（如 claim 已丢失）不得掩盖原始错误 */ }
     }
     const message = String(error?.message || error);
     return { ok: false, status: "failed", error: message, stage, errorInstance: error };

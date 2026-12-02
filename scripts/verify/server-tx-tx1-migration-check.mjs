@@ -197,28 +197,40 @@ try {
   });
 
   // ===== H SQLite 事务中断（模拟进程在迁移中途退出）=====
-  await check("H 迁移事务中途进程退出 → 状态未误标 completed → 重启安全重试", async () => {
+  await check("H 崩溃残留：未超时 force 仍 busy；超时后 force 可恢复", async () => {
     const r = makeRecord(uuid(1));
     const ctx = await makeReleaseRoot("h-interrupt", { records: [r], files: [r] });
-    // 子进程：认领迁移权后直接 process.exit（模拟迁移中崩溃），不写数据、不标 completed。
-    const crashScript = `
+    const forcedScript = MIGRATE_SCRIPT.replace("ownerId:", "force: true, ownerId:");
+    // 子进程：写入「未超时」的 migrating 崩溃残留（模拟迁移中崩溃），不写数据、不标 completed。
+    const crashScript = (startedAt) => `
       import { openDatabase, closeDatabase, withTransaction } from "./server/core/tx-db/database.js";
-      import { getMigrationState } from "./server/core/tx-db/json-migration.js";
       import { DETAIL_ASSETS_DOMAIN } from "./server/core/tx-db/detail-assets-store.js";
       const db = openDatabase({});
       withTransaction(db, (tx) => {
         tx.prepare("INSERT INTO json_migrations(domain,status,started_at,updated_at) VALUES(?,'migrating',?,?)")
-          .run(DETAIL_ASSETS_DOMAIN, Date.now(), Date.now());
+          .run(DETAIL_ASSETS_DOMAIN, ${startedAt}, ${startedAt});
       });
       closeDatabase(db);
       console.log("RESULT_JSON=" + JSON.stringify({ crashed: true }));
     `;
-    await runChild(ctx.releaseRoot, crashScript);
-    // 重启迁移：migrating 状态是新的，claimMigration 会返回 busy（10 分钟内视为在迁移）。
-    // 但这是「崩溃残留」场景：真实实现靠 10 分钟超时抢占。这里用 force 重置验证可恢复。
-    const forcedScript = MIGRATE_SCRIPT.replace("ownerId:", "force: true, ownerId:");
+    // 阶段1：未超时 migrating + force → 必须 busy（force 不得绕过）。
+    await runChild(ctx.releaseRoot, crashScript(Date.now()));
+    const busy = await runChild(ctx.releaseRoot, forcedScript);
+    assert.equal(busy.ok, false, "未超时 migrating 即使 force 也应 busy");
+    assert.equal(busy.status, "busy");
+    assert.match(busy.error, /TX1_MIGRATION_IN_PROGRESS/);
+    assert.equal(busy.stage, "claim", "busy 必须在 claim 阶段早返回，不得进入 backup/write");
+    // 阶段2：把 started_at 改成超时前 → force 可恢复。
+    const staleScript = `
+      import { openDatabase, closeDatabase } from "./server/core/tx-db/database.js";
+      const db = openDatabase({});
+      db.prepare("UPDATE json_migrations SET started_at=? WHERE domain='detail-assets'").run(Date.now() - 11 * 60 * 1000);
+      closeDatabase(db);
+      console.log("RESULT_JSON=" + JSON.stringify({ stale: true }));
+    `;
+    await runChild(ctx.releaseRoot, staleScript);
     const res = await runChild(ctx.releaseRoot, forcedScript);
-    assert.equal(res.ok, true, "强制重试应成功: " + JSON.stringify(res));
+    assert.equal(res.ok, true, "超时后 force 重试应成功: " + JSON.stringify(res));
     assert.equal(res.integrity.recordCountAfter, 1);
   });
 

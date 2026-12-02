@@ -144,6 +144,8 @@ const ORDER = [
   "server-tx-r1c-symlink-check",
   // SERVER-TX-TX1：JSON→SQLite 真实迁移专项（A-P，临时目录，真实备份-破坏-恢复对比）。
   "server-tx-tx1-migration-check",
+  // SERVER-TX-TX1-FORCE-CLAIM：force 不得绕过未超时 migrating 的并发测试。
+  "server-tx-tx1-force-claim-check",
   // auth-key-parity：前后端 KEY 清洗规则逐用例一致（登记表第 13 行"后续可抽共享测试用例"）。
   // runtime-config-baseline：守住 server/core/runtime-config.js 的默认值
   // （超时 / 并发 / 缓存策略都是历史实测调校出来的，改了不报错、只改出图行为，
@@ -379,6 +381,7 @@ const FAST_ORDER = [
   "server-tx-r1c-hardening-check",
   "server-tx-r1c-symlink-check",
   "server-tx-tx1-migration-check",
+  "server-tx-tx1-force-claim-check",
   "runtime-config-baseline-check",
   "auth-key-parity-check",
   "state-singleton-check",

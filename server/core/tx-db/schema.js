@@ -8,7 +8,7 @@
 // 所有表都带 owner_id 概念但 R1A 不引入鉴权中间件（见 R0 R-02 未决项）；
 // owner_id 作为普通 TEXT 列存在，默认 installation-local，供后续阶段接入。
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 // 迁移以「版本 -> 语句数组」表达，按顺序执行；每个版本在单个事务内完成，
 // 重复执行天然安全（先检查 schema_migrations 是否已有该版本）。
@@ -196,6 +196,15 @@ export const MIGRATIONS = Object.freeze([
       // （只有 operations/operation_events，无 assets）验证 v1→v2 迁移，
       // 此时 v1 被跳过、assets 不存在，任何依赖 assets 的 DDL 都会让升级失败。
       // detail-assets 所需索引由 TX-1 迁移程序在确认 assets 存在后惰性创建。
+    ])
+  }),
+  Object.freeze({
+    version: 4,
+    description: "TX-1 force-claim fix: add claim_token to json_migrations",
+    // claim_token：迁移认领令牌。认领时写入随机 token，后续状态更新必须携带并校验，
+    // 防止旧进程（崩溃残留/被抢占）在超时后覆盖新进程的状态。
+    statements: Object.freeze([
+      `ALTER TABLE json_migrations ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''`
     ])
   })
 ]);
