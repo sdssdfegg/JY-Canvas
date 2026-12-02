@@ -43,25 +43,46 @@ export function checkIntegrity(db) {
 }
 
 // 迁移：逐版本在单个事务内执行；已应用版本跳过（幂等）。
+// 需要重建被外键引用的表时（foreignKeysOff），在事务「外」临时关闭外键——
+// SQLite 不允许在事务内切换 foreign_keys，且 DROP 被引用的父表会触发 FK 失败。
+// 重建后恢复外键，确保后续写入仍受约束保护。
 export function migrate(db) {
-  db.exec("BEGIN IMMEDIATE");
+  // 事务外预读仅用于判断是否需要关闭外键（PRAGMA 不能在事务内切换）。
+  // 注意：此视图可能过期（其它连接并发初始化），不能作为迁移决策依据。
+  const readApplied = () => {
+    const row = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
+    return new Set(row
+      ? db.prepare("SELECT version FROM schema_migrations").all().map((r) => Number(r.version))
+      : []);
+  };
+  const preApriori = readApplied();
+  const needsFkOff = MIGRATIONS.some((m) => m.foreignKeysOff && !preApriori.has(m.version));
+
+  if (needsFkOff) db.exec("PRAGMA foreign_keys = OFF");
   try {
-    db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
-      version      INTEGER PRIMARY KEY,
-      description  TEXT    NOT NULL DEFAULT '',
-      applied_at   INTEGER NOT NULL
-    )`);
-    const applied = new Set(db.prepare("SELECT version FROM schema_migrations").all().map((row) => Number(row.version)));
-    for (const migration of MIGRATIONS) {
-      if (applied.has(migration.version)) continue;
-      for (const statement of migration.statements) db.exec(statement);
-      db.prepare("INSERT INTO schema_migrations(version, description, applied_at) VALUES(?, ?, ?)")
-        .run(migration.version, migration.description, Date.now());
+    // BEGIN IMMEDIATE 获取写锁；事务内重新读取已应用版本作为权威决策依据，
+    // 避免多连接并发初始化时都认为迁移未执行而重复插入（真并发测试发现的竞态）。
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+        version      INTEGER PRIMARY KEY,
+        description  TEXT    NOT NULL DEFAULT '',
+        applied_at   INTEGER NOT NULL
+      )`);
+      const appliedInTx = readApplied();
+      for (const migration of MIGRATIONS) {
+        if (appliedInTx.has(migration.version)) continue;
+        for (const statement of migration.statements) db.exec(statement);
+        db.prepare("INSERT INTO schema_migrations(version, description, applied_at) VALUES(?, ?, ?)")
+          .run(migration.version, migration.description, Date.now());
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* 回滚失败不得掩盖原始错误 */ }
+      throw error;
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    try { db.exec("ROLLBACK"); } catch { /* 回滚失败不得掩盖原始错误 */ }
-    throw error;
+  } finally {
+    if (needsFkOff) db.exec("PRAGMA foreign_keys = ON");
   }
   return getSchemaVersion(db);
 }

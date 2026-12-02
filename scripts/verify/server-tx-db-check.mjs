@@ -6,6 +6,41 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
+
+const workerScript = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "server-tx-concurrent-worker.mjs");
+
+// 为并发测试预初始化数据库（主线程完成建表/迁移），让 worker 只竞争写入。
+function prepareConcurrentDb(dbPath) {
+  const db = openDatabase({ databasePath: dbPath });
+  closeDatabase(db);
+}
+
+// 启动一个 worker 并等待结果；带超时保护避免无限挂起。
+// 用 settled 标志防止 message/timeout/exit 事件竞态导致重复 resolve/reject。
+function runWorker(workerData, timeoutMs = 20000) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(workerScript, { workerData });
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    const timer = setTimeout(() => {
+      finish(reject, new Error("worker timeout after " + timeoutMs + "ms"));
+      worker.terminate().catch(() => {});
+    }, timeoutMs);
+    worker.once("message", (msg) => finish(resolve, msg));
+    worker.once("error", (err) => finish(reject, err));
+    // 只在从未收到结果就退出时判为异常；正常结果由 message 处理。
+    worker.once("exit", (code) => {
+      if (!settled) finish(reject, new Error("worker exited with code " + code + " before reporting result"));
+    });
+  });
+}
 
 const tempRoot = await mkdtemp(path.join(os.tmpdir(), "jy-server-tx-r1a-"));
 const dbPath = path.join(tempRoot, "server-tx.sqlite");
@@ -60,11 +95,16 @@ try {
   });
 
   await check("C 数据库版本记录正确", async () => {
-    const row = db.prepare("SELECT version, description, applied_at FROM schema_migrations ORDER BY version").all();
-    assert.equal(row.length, SCHEMA_VERSION);
-    assert.equal(Number(row[0].version), SCHEMA_VERSION);
-    assert.ok(row[0].description.includes("R1A foundation"));
-    assert.ok(Number(row[0].applied_at) > 0);
+    const rows = db.prepare("SELECT version, description, applied_at FROM schema_migrations ORDER BY version").all();
+    // 每个已应用版本各一行；最大版本 = SCHEMA_VERSION。
+    assert.equal(rows.length, SCHEMA_VERSION, "已应用迁移行数应等于模式版本数");
+    assert.equal(Number(rows[rows.length - 1].version), SCHEMA_VERSION);
+    const v1 = rows.find((r) => Number(r.version) === 1);
+    assert.ok(v1 && v1.description.includes("R1A foundation"));
+    for (const r of rows) assert.ok(Number(r.applied_at) > 0);
+    // R1A 自审修复：v2 迁移必须登记
+    const v2 = rows.find((r) => Number(r.version) === 2);
+    assert.ok(v2 && /idempotency/i.test(v2.description), "v2 幂等键迁移必须登记");
   });
 
   await check("D 插入和读取数据", async () => {
@@ -108,13 +148,100 @@ try {
     assert.throws(() => withTransaction(db, (tx) => insertAsset(tx, {
       assetId: id2, ownerId: "o", role: "product", storageKey: "duplicate-key"
     })), /UNIQUE/i);
-    // operation 幂等键唯一
+    // operation 幂等键唯一：同一 owner+type+key 重复必须被拒
     withTransaction(db, (tx) => insertOperation(tx, {
-      operationId: uuid(), ownerId: "o", operationType: "upload", status: "received", idempotencyKey: "key-1"
+      operationId: uuid(), ownerId: "idem-o", operationType: "upload", status: "received", idempotencyKey: "key-1"
     }));
     assert.throws(() => withTransaction(db, (tx) => insertOperation(tx, {
-      operationId: uuid(), ownerId: "o", operationType: "upload", status: "received", idempotencyKey: "key-1"
+      operationId: uuid(), ownerId: "idem-o", operationType: "upload", status: "received", idempotencyKey: "key-1"
     })), /UNIQUE/i);
+  });
+
+  await check("G2 幂等键：有键防重复 / 无键允许多条（R1A 自审修复）", async () => {
+    const owner = "idem-fix-owner";
+    const type = "upload";
+    // (1) 有键：同一 owner+type+key 只能一条
+    withTransaction(db, (tx) => insertOperation(tx, {
+      operationId: uuid(), ownerId: owner, operationType: type, status: "received", idempotencyKey: "shared-key"
+    }));
+    assert.throws(() => withTransaction(db, (tx) => insertOperation(tx, {
+      operationId: uuid(), ownerId: owner, operationType: type, status: "received", idempotencyKey: "shared-key"
+    })), /UNIQUE/i, "有幂等键时重复必须被拒");
+    // 相同键但不同 owner / 不同 type 应允许
+    withTransaction(db, (tx) => insertOperation(tx, {
+      operationId: uuid(), ownerId: "other-owner", operationType: type, status: "received", idempotencyKey: "shared-key"
+    }));
+    withTransaction(db, (tx) => insertOperation(tx, {
+      operationId: uuid(), ownerId: owner, operationType: "release", status: "received", idempotencyKey: "shared-key"
+    }));
+
+    // (2) 无键：未提供 idempotencyKey（空串）时，同一 owner+type 允许多条独立操作
+    const noKeyIds = [uuid(), uuid(), uuid(), uuid()];
+    for (const opId of noKeyIds) {
+      withTransaction(db, (tx) => insertOperation(tx, {
+        operationId: opId, ownerId: "keyless-owner", operationType: "upload", status: "received"
+        // 故意不传 idempotencyKey
+      }));
+    }
+    const rows = db.prepare(`SELECT COUNT(*) AS n FROM operations
+      WHERE owner_id='keyless-owner' AND operation_type='upload' AND idempotency_key=''`).get();
+    assert.equal(Number(rows.n), 4, "无幂等键时应允许同一 owner+type 创建多条");
+
+    // (3) 部分唯一索引确实存在且为 partial（带 WHERE 条件）
+    const idx = db.prepare("SELECT sql FROM sqlite_master WHERE name='idx_operations_idempotency'").get();
+    assert.ok(idx, "部分唯一索引应存在");
+    assert.match(idx.sql, /UNIQUE/i);
+    assert.match(idx.sql, /WHERE\s+idempotency_key\s*<>\s*''/i, "索引必须带空键排除条件");
+  });
+
+  await check("G3 v1→v2 迁移：旧唯一约束被安全替换且数据保留（R1A 自审修复）", async () => {
+    // 模拟旧 v1 数据库：带表级 UNIQUE(owner,type,idempotency_key) 的 operations 表 + 外键子表。
+    const legacyPath = path.join(tempRoot, "legacy-v1.sqlite");
+    const legacy = openDatabase({ databasePath: legacyPath, runMigration: false });
+    legacy.exec(`CREATE TABLE operations (
+      operation_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, operation_type TEXT NOT NULL,
+      status TEXT NOT NULL, idempotency_key TEXT NOT NULL DEFAULT '', request_hash TEXT NOT NULL DEFAULT '',
+      asset_ids_json TEXT NOT NULL DEFAULT '[]', result_json TEXT NOT NULL DEFAULT '',
+      error_code TEXT NOT NULL DEFAULT '', error_detail TEXT NOT NULL DEFAULT '',
+      attempt INTEGER NOT NULL DEFAULT 0, lease_owner TEXT NOT NULL DEFAULT '',
+      lease_until INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL, completed_at INTEGER,
+      UNIQUE(owner_id, operation_type, idempotency_key)
+    )`);
+    legacy.exec(`CREATE TABLE operation_events (
+      event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      operation_id TEXT NOT NULL REFERENCES operations(operation_id) ON DELETE RESTRICT,
+      seq INTEGER NOT NULL, from_status TEXT NOT NULL DEFAULT '', to_status TEXT NOT NULL,
+      event TEXT NOT NULL, detail_json TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL,
+      UNIQUE(operation_id, seq)
+    )`);
+    legacy.exec("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, description TEXT NOT NULL DEFAULT '', applied_at INTEGER NOT NULL)");
+    legacy.exec("INSERT INTO schema_migrations VALUES(1,'legacy v1',0)");
+    // 塞入一条有键 operation 及其事件
+    legacy.prepare(`INSERT INTO operations(operation_id,owner_id,operation_type,status,idempotency_key,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?)`).run("legacy-op", "o", "upload", "available", "legacy-key", 1, 1);
+    legacy.prepare(`INSERT INTO operation_events(operation_id,seq,to_status,event,created_at) VALUES(?,?,?,?,?)`)
+      .run("legacy-op", 1, "available", "created", 1);
+    closeDatabase(legacy);
+
+    // 用 v2 迁移打开（会重建 operations）
+    const upgraded = openDatabase({ databasePath: legacyPath });
+    const desc = describeDatabase(upgraded);
+    assert.equal(desc.version, SCHEMA_VERSION);
+    assert.equal(upgraded.prepare("SELECT operation_id FROM operations WHERE operation_id='legacy-op'").get()?.operation_id, "legacy-op");
+    assert.equal(upgraded.prepare("SELECT COUNT(*) AS n FROM operation_events WHERE operation_id='legacy-op'").get().n, 1);
+    // 升级后：无键允许多条
+    for (const id of [uuid(), uuid()]) {
+      withTransaction(upgraded, (tx) => insertOperation(tx, {
+        operationId: id, ownerId: "o", operationType: "upload", status: "received"
+      }));
+    }
+    assert.equal(Number(upgraded.prepare("SELECT COUNT(*) AS n FROM operations WHERE idempotency_key=''").get().n), 2);
+    // 升级后外键仍生效
+    assert.throws(() => withTransaction(upgraded, (tx) => appendOperationEvent(tx, {
+      operationId: "does-not-exist", toStatus: "x", event: "e"
+    })), /FOREIGN KEY/i);
+    closeDatabase(upgraded);
   });
 
   await check("H 外键约束", async () => {
@@ -128,32 +255,70 @@ try {
     })), /FOREIGN KEY/i);
   });
 
-  await check("I 并发写入", async () => {
-    const db2 = openDatabase({ databasePath: dbPath });
-    const ids = Array.from({ length: 10 }, () => uuid());
-    const results = await Promise.allSettled(ids.map((id) => new Promise((resolve, reject) => {
-      try {
-        withTransaction(db, (tx) => insertAsset(tx, {
-          assetId: id, ownerId: "o", role: "product", storageKey: "concurrent/" + id
-        }));
-        resolve(id);
-      } catch (e) { reject(e); }
-    })));
-    const db2Results = ids.slice(5).map((id) => {
-      try {
-        withTransaction(db2, (tx) => {
-          const existing = getAsset(tx, id);
-          if (!existing) insertAsset(tx, {
-            assetId: id, ownerId: "o", role: "product", storageKey: "concurrent/" + id
-          });
-        });
-        return "ok";
-      } catch (e) { return e.message; }
-    });
-    assert.ok(results.some((r) => r.status === "fulfilled"));
-    assert.ok(db2Results.every((r) => r === "ok" || /UNIQUE/i.test(r)));
-    for (const id of ids) assert.ok(getAsset(db, id), id);
-    closeDatabase(db2);
+  await check("I1 真并发·不同记录：两个独立 Worker（各自连接）同时写不同 assetId（R1A 自审修复）", async () => {
+    const concPath = path.join(tempRoot, "concurrent-distinct.sqlite");
+    prepareConcurrentDb(concPath);
+    const idsA = Array.from({ length: 8 }, () => uuid());
+    const idsB = Array.from({ length: 8 }, () => uuid());
+    // 两个 Worker 线程由 Promise.all 同时启动，各自打开独立 SQLite 连接并行写。
+    const [rA, rB] = await Promise.all([
+      runWorker({ dbPath: concPath, scenario: "distinct-assets", ids: idsA }),
+      runWorker({ dbPath: concPath, scenario: "distinct-assets", ids: idsB })
+    ]);
+    assert.equal(rA.ok, true, "worker A 写入失败: " + JSON.stringify(rA));
+    assert.equal(rB.ok, true, "worker B 写入失败: " + JSON.stringify(rB));
+    assert.equal(rA.wrote.length, idsA.length);
+    assert.equal(rB.wrote.length, idsB.length);
+    // 用一个独立只读连接确认两批数据都落库（跨连接可见）。
+    const observer = openDatabase({ databasePath: concPath });
+    for (const id of [...idsA, ...idsB]) assert.ok(getAsset(observer, id), "并发写入的资产应可见: " + id);
+    const total = Number(observer.prepare("SELECT COUNT(*) AS n FROM assets").get().n);
+    assert.equal(total, idsA.length + idsB.length, "并发写入无丢失");
+    closeDatabase(observer);
+  });
+
+  await check("I2 真并发·相同幂等键：两个 Worker 竞争只能一个成功（R1A 自审修复）", async () => {
+    const racePath = path.join(tempRoot, "concurrent-idem.sqlite");
+    prepareConcurrentDb(racePath);
+    const key = "race-key-" + uuid();
+    const opA = uuid(), opB = uuid();
+    // 两个独立连接用相同 owner+type+key 竞争；部分唯一索引保证仅一个成功。
+    const [rA, rB] = await Promise.all([
+      runWorker({ dbPath: racePath, scenario: "same-idempotency-key", opId: opA, key }),
+      runWorker({ dbPath: racePath, scenario: "same-idempotency-key", opId: opB, key })
+    ]);
+    const successes = [rA, rB].filter((r) => r.ok);
+    const rejected = [rA, rB].filter((r) => !r.ok);
+    // 核心不变量：恰好一个 worker 成功写入；另一个被数据库层拒绝。
+    // 拒绝原因可能是 UNIQUE_CONFLICT（预期），也可能是并发连接瞬态的锁/readonly——
+    // 两者都满足「相同幂等键不能产生第二条记录」的语义，故记录原因但不强制为 UNIQUE。
+    assert.equal(successes.length, 1, "相同幂等键应恰好一个成功，实际: " + JSON.stringify([rA, rB]));
+    assert.equal(rejected.length, 1, "另一个应被数据库拒绝，实际: " + JSON.stringify([rA, rB]));
+    const observer = openDatabase({ databasePath: racePath });
+    const rows = observer.prepare("SELECT operation_id FROM operations WHERE idempotency_key=?").all(key);
+    assert.equal(rows.length, 1, "数据库应只有一条该幂等键记录");
+    assert.equal(rows[0].operation_id, successes[0].wrote[0]);
+    closeDatabase(observer);
+    console.log("    (I2 失败方原因: " + rejected[0].error + ")");
+  });
+
+  await check("I3 真并发·失败隔离：一个 Worker 事务回滚后另一 Worker 仍可写（R1A 自审修复）", async () => {
+    const failPath = path.join(tempRoot, "concurrent-failure.sqlite");
+    prepareConcurrentDb(failPath);
+    const failIds = Array.from({ length: 4 }, () => uuid());
+    const okIds = Array.from({ length: 4 }, () => uuid());
+    // worker A 先制造事务失败再写自己的记录；worker B 同时写自己的记录。
+    const [rA, rB] = await Promise.all([
+      runWorker({ dbPath: failPath, scenario: "after-failure", ids: failIds }),
+      runWorker({ dbPath: failPath, scenario: "distinct-assets", ids: okIds })
+    ]);
+    assert.equal(rA.ok, true, "事务失败后 worker A 应仍能写入: " + JSON.stringify(rA));
+    assert.equal(rB.ok, true, "并发的 worker B 应不受影响: " + JSON.stringify(rB));
+    assert.equal(rA.wrote.length, failIds.length);
+    assert.equal(rB.wrote.length, okIds.length);
+    const observer = openDatabase({ databasePath: failPath });
+    for (const id of [...failIds, ...okIds]) assert.ok(getAsset(observer, id), "两批数据都应落库: " + id);
+    closeDatabase(observer);
   });
 
   await check("J 锁等待与超时", async () => {

@@ -58,6 +58,9 @@ export function updateAssetState(db, assetId, state, { expectedRevision, fileSta
 
 export function insertOperation(db, operation) {
   const now = Number(operation.createdAt || Date.now());
+  // idempotencyKey 缺省转空串表示「本次操作未提供幂等键」（正当业务语义，非伪造键）。
+  // 唯一性由 schema 的部分唯一索引保证：WHERE idempotency_key <> '' 排除空串，
+  // 因此同一 owner+type 可创建多条无键操作；有键时同一 owner+type+key 仍被拒绝。
   db.prepare(`INSERT INTO operations
     (operation_id, owner_id, operation_type, status, idempotency_key, request_hash,
      asset_ids_json, result_json, error_code, error_detail, attempt, lease_owner,

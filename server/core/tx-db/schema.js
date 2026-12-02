@@ -8,7 +8,7 @@
 // 所有表都带 owner_id 概念但 R1A 不引入鉴权中间件（见 R0 R-02 未决项）；
 // owner_id 作为普通 TEXT 列存在，默认 installation-local，供后续阶段接入。
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 // 迁移以「版本 -> 语句数组」表达，按顺序执行；每个版本在单个事务内完成，
 // 重复执行天然安全（先检查 schema_migrations 是否已有该版本）。
@@ -62,9 +62,14 @@ export const MIGRATIONS = Object.freeze([
         lease_until      INTEGER NOT NULL DEFAULT 0,
         created_at       INTEGER NOT NULL,
         updated_at       INTEGER NOT NULL,
-        completed_at     INTEGER,
-        UNIQUE(owner_id, operation_type, idempotency_key)
+        completed_at     INTEGER
       )`,
+      // 幂等键唯一性用「部分唯一索引」而非表级 UNIQUE：
+      // 有键(非空)时同一 owner+type+key 防重复；无键(空串)表示调用方未提供幂等键，
+      // 属正常业务场景，应允许同一 owner+type 创建多条独立操作。空串被 WHERE 排除。
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_operations_idempotency
+        ON operations(owner_id, operation_type, idempotency_key)
+        WHERE idempotency_key <> ''`,
       `CREATE INDEX IF NOT EXISTS idx_operations_status_lease ON operations(status, lease_until)`,
       `CREATE INDEX IF NOT EXISTS idx_operations_owner_type ON operations(owner_id, operation_type, created_at)`,
 
@@ -121,6 +126,48 @@ export const MIGRATIONS = Object.freeze([
       )`,
       `CREATE INDEX IF NOT EXISTS idx_cleanup_status_retry ON cleanup_jobs(status, next_retry_at)`,
       `CREATE INDEX IF NOT EXISTS idx_cleanup_asset ON cleanup_jobs(asset_id)`
+    ])
+  }),
+  Object.freeze({
+    version: 2,
+    description: "idempotency key uniqueness via partial index (allow multiple keyless operations)",
+    // 旧 v1 的 operations 表带表级 UNIQUE(owner_id, operation_type, idempotency_key)，
+    // 空串默认键导致同一 owner+type 无法创建多条无键操作。SQLite 不能 DROP CONSTRAINT，
+    // 需重建表：由于 operation_events 外键引用 operations，必须在事务外临时关闭外键，
+    // 重建+迁移数据后恢复（见 database.js migrate 的 foreignKeysOff 处理）。
+    // 全新数据库在 v1 已用正确结构创建，此迁移对空/新表同样安全（重建不丢数据）。
+    foreignKeysOff: true,
+    statements: Object.freeze([
+      `CREATE TABLE IF NOT EXISTS operations_v2 (
+        operation_id     TEXT    PRIMARY KEY,
+        owner_id         TEXT    NOT NULL,
+        operation_type   TEXT    NOT NULL,
+        status           TEXT    NOT NULL,
+        idempotency_key  TEXT    NOT NULL DEFAULT '',
+        request_hash     TEXT    NOT NULL DEFAULT '',
+        asset_ids_json   TEXT    NOT NULL DEFAULT '[]',
+        result_json      TEXT    NOT NULL DEFAULT '',
+        error_code       TEXT    NOT NULL DEFAULT '',
+        error_detail     TEXT    NOT NULL DEFAULT '',
+        attempt          INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+        lease_owner      TEXT    NOT NULL DEFAULT '',
+        lease_until      INTEGER NOT NULL DEFAULT 0,
+        created_at       INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL,
+        completed_at     INTEGER
+      )`,
+      `INSERT INTO operations_v2 SELECT
+        operation_id, owner_id, operation_type, status, idempotency_key, request_hash,
+        asset_ids_json, result_json, error_code, error_detail, attempt, lease_owner,
+        lease_until, created_at, updated_at, completed_at
+        FROM operations`,
+      `DROP TABLE operations`,
+      `ALTER TABLE operations_v2 RENAME TO operations`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_operations_idempotency
+        ON operations(owner_id, operation_type, idempotency_key)
+        WHERE idempotency_key <> ''`,
+      `CREATE INDEX IF NOT EXISTS idx_operations_status_lease ON operations(status, lease_until)`,
+      `CREATE INDEX IF NOT EXISTS idx_operations_owner_type ON operations(owner_id, operation_type, created_at)`
     ])
   })
 ]);

@@ -43,7 +43,14 @@
 |---|---|---|
 | `schema_migrations` | 版本与迁移时间 | `version` 主键，按版本幂等 |
 | `assets` | 资产记录（元数据，非二进制） | `asset_id` 主键、`storage_key` 唯一、外键从引用表指向它 |
-| `operations` | 操作事务记录 | `UNIQUE(owner_id, operation_type, idempotency_key)` |
+| `operations` | 操作事务记录 | 部分唯一索引 `UNIQUE(owner_id, operation_type, idempotency_key) WHERE idempotency_key <> ''`（schema v2；无键操作允许多条） |
+
+### schema v2（R1A-SELF-AUDIT-FIX）
+
+- v1 的表级 `UNIQUE(owner_id, operation_type, idempotency_key)` 配合空串默认键，导致同一 owner+type 无法创建多条无键操作（P1）。
+- v2 改为**部分唯一索引**（`WHERE idempotency_key <> ''`）：有键防重复、无键允许多条，不伪造随机键。
+- 迁移通过重建 `operations` 表实现（SQLite 不支持 DROP CONSTRAINT）；因 `operation_events` 外键引用该表，迁移在事务外临时关闭外键、重建后恢复，数据与子表引用均保留。
+- 真并发测试（Worker Thread）另发现 P1：多连接同时初始化全新库时迁移竞态（`schema_migrations.version` 重复插入）。修复为 `BEGIN IMMEDIATE` 后在事务内重读已应用版本作为权威决策，消除了竞态。
 | `operation_events` | 操作事件（append-only） | `UNIQUE(operation_id, seq)`、外键 → operations |
 | `asset_references` | 资产引用 | 外键 → assets、唯一引用约束 |
 | `cleanup_jobs` | 清理任务记录 | 外键 → assets、`UNIQUE(operation_id, asset_id)` |
