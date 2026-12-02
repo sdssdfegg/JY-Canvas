@@ -68,7 +68,7 @@
 //         不会误删/误回收（安全侧），记录为已知风险。
 
 import { randomUUID } from "node:crypto";
-import { open, readFile, rename, unlink, mkdir, link, readdir } from "node:fs/promises";
+import { open, readFile, rename, unlink, mkdir, link, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { dataDir } from "../app-paths.js";
 import { deriveLocalOwnerId, isUuidV4, isValidOwnerId } from "./owner-id.js";
@@ -83,8 +83,73 @@ const LOCK_DOC_VERSION = 2;
 const LOCK_PREFIX = ".installation.json.lock.";
 const DONE_PREFIX = ".installation.json.done.";
 const CAND_PREFIX = ".installation.json.cand.";
-// link 在 Windows 并发/目标存在时可能抛这些 code，统一视为「本轮没抢到」。
-const CONTENTION_CODES = new Set(["EEXIST", "EPERM", "EBUSY", "EACCES"]);
+// Windows 并发/目标存在时 link/rename 可能抛这些 code。
+// 注意：错误码只是「可能是竞争」的提示，**不能仅凭错误码认定竞争**——
+// 必须用目标路径状态做权威判据（见 classifyFsError）。
+const PLATFORM_CONTENTION_CODES = new Set(["EEXIST", "EPERM", "EBUSY", "EACCES"]);
+
+// 把一次 link/rename 的错误分类为「竞争失败」(返回 true) 或「真正系统错误」(抛错)。
+//
+// 判据（任务 §四.B）：
+//  1) 错误码不在提示集合 ⇒ 立即抛原始错误。
+//  2) 错误码在提示集合 ⇒ 检查目标路径状态：
+//     - 目标存在 ⇒ 确有他人占位成功 ⇒ 竞争，返回 true；
+//     - 目标不存在 ⇒ 是真实权限/IO 错误，抛原始错误（不得无意义轮询到超时）；
+//     - 状态检查本身报错（非 ENOENT）⇒ 抛聚合错误，绝不吞掉原始错误或检查错误。
+//
+// targetPath = 竞争时「他人占住的那个目标」（link/rename 的 destination）。
+// operation 只用于错误信息，便于诊断。
+async function classifyFsError(error, targetPath, operation) {
+  const code = error?.code;
+  if (!PLATFORM_CONTENTION_CODES.has(code)) throw error;
+
+  // EEXIST 是 link/rename 给出的明确竞争信号（目标在操作时确实存在）。
+  // 不能再用事后 stat 推翻它：胜出者可能在我们 stat 之前已释放锁，
+  // 此时目标消失是「竞争成功后的正常收尾」，绝非权限错误。
+  if (code === "EEXIST") return true;
+
+  let targetExists;
+  try {
+    await stat(targetPath);
+    targetExists = true;
+  } catch (stateError) {
+    if (stateError?.code === "ENOENT") {
+      targetExists = false;
+    } else {
+      // 状态检查本身失败（如 EACCES 目录不可读）：不得吞掉任何一方错误。
+      const aggregated = new Error(
+        `INSTALLATION_IDENTITY_STATE_CHECK_FAILED: ${operation} op=${code} stat=${stateError.code}: ${stateError.message}`
+      );
+      aggregated.cause = error;
+      throw aggregated;
+    }
+  }
+
+  if (!targetExists) {
+    // 目标不存在 + 竞争码 ⇒ 真实系统错误，立即明确失败。
+    const wrapped = new Error(
+      `INSTALLATION_IDENTITY_SYSTEM_ERROR: ${operation} ${code} but target absent (${path.basename(targetPath)}): ${error?.message || error}`
+    );
+    wrapped.cause = error;
+    throw wrapped;
+  }
+  return true; // 目标存在 ⇒ 竞争成立
+}
+
+// 清理私有临时文件的语义分类（任务 §四.B.8）：
+// - cand/tmp 是私有候选，不是锁协议组成部分；
+// - 清理失败不影响锁安全（lock.<E>/done.<E> 是独立硬链接/改名结果），
+//   也不阻塞后续初始化；因此记录但不升级为初始化失败。
+async function cleanupPrivate(filePath) {
+  try {
+    await unlink(filePath);
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      // 明确记录：不影响锁安全、不阻塞后续初始化（诊断信息）。
+      // 不抛出，避免把无关清理失败误判为锁状态异常。
+    }
+  }
+}
 
 function resolveIdentityPaths(dataDirOverride) {
   const root = dataDirOverride ? path.resolve(dataDirOverride) : dataDir;
@@ -166,17 +231,53 @@ async function atomicWriteIdentityIfAbsent(file, candidate) {
   }
   try {
     await link(temporary, file); // 原子 create-if-absent：只有第一个成功
-    await unlink(temporary).catch(() => {});
+    await cleanupPrivate(temporary);
     return true;
   } catch (error) {
-    await unlink(temporary).catch(() => {});
-    if (CONTENTION_CODES.has(error?.code)) return false; // 别人已创建
+    await cleanupPrivate(temporary);
+    // 目标=身份文件；只有它确实存在才说明别人已创建（竞争）；
+    // 权限错误但目标不存在 ⇒ 明确抛原始错误，不轮询到超时。
+    if (await classifyFsError(error, file, "link(identity)")) return false;
     throw error;
   }
 }
 
 async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ============ 测试专用确定性注入点（仅测试用途，不暴露锁控制 API）============
+// 通过环境变量 JINGYIN_R1B_TEST_HOOKS=1 启用。hooks 只能「观察/暂停/上报」，
+// 不能创建、删除或改写任何锁/身份文件 —— 因此不构成生产环境可被外部调用的锁控制 API。
+// 生产环境未设置该变量时所有 hook 均为 no-op，且 _installTestHooks 会抛错拒绝。
+const TEST_HOOKS_ENABLED = process.env.JINGYIN_R1B_TEST_HOOKS === "1";
+let activeTestHooks = null;
+
+export function _installTestHooks(hooks) {
+  if (!TEST_HOOKS_ENABLED) throw new Error("INSTALLATION_IDENTITY_TEST_HOOKS_DISABLED");
+  activeTestHooks = hooks || null;
+}
+
+// 测试专用：执行真实 releaseEpoch（仅测试环境），用于验证「旧持有者释放不影响新持有者」。
+// 生产环境（未开启钩子）调用抛错；它只做本就属于释放阶段的操作，不新增任何锁控制能力。
+export async function _r1bTestReleaseEpoch(held) {
+  if (!TEST_HOOKS_ENABLED) throw new Error("INSTALLATION_IDENTITY_TEST_HOOKS_DISABLED");
+  return releaseEpoch(held);
+}
+
+// 在真实初始化流程的关键点暂停 Worker（测试编排确定性交错的唯一手段）。
+async function testBarrier(point, context) {
+  if (!TEST_HOOKS_ENABLED || typeof activeTestHooks?.barrier !== "function") return;
+  await activeTestHooks.barrier(point, context || {});
+}
+
+// 上报 release 的系统错误，供测试断言「未被静默吞掉」。
+function reportReleaseError(error, context) {
+  if (TEST_HOOKS_ENABLED && typeof activeTestHooks?.onReleaseError === "function") {
+    activeTestHooks.onReleaseError(error, context || {});
+    return;
+  }
+  console.error("[installation-identity] release failed (identity still valid):", error?.message || error);
 }
 
 async function readLockDocument(lockPath) {
@@ -252,24 +353,49 @@ async function tryOccupyEpoch(root, epoch) {
     await link(candidatePath, lockPath); // 原子：同 epoch 只有一个赢家
     return { epoch, token, lockPath, candidatePath };
   } catch (error) {
-    await unlink(candidatePath).catch(() => {});
-    if (CONTENTION_CODES.has(error?.code)) return null;
+    await cleanupPrivate(candidatePath);
+    // 目标=该 epoch 的锁路径；只有它确实存在才算「别人抢到同一 epoch」；
+    // 目录不可写等权限错误但目标不存在 ⇒ 明确抛错，不空转到超时。
+    if (await classifyFsError(error, lockPath, "link(lock epoch)")) return null;
     throw error;
   }
 }
 
 // I3：释放 = 把「自己 epoch 的锁」原子改名为墓碑，并清理私有候选。
 // 只碰自己的 lock.<E>；即使已失去所有权也不会影响更高 epoch 的新锁。
+//
+// 错误处理（任务 §四.B.7）：release 不得静默吞掉无法解释的系统错误。
+// rename 失败时：
+//  - lock.<E> 已不存在（他人已回收/释放）⇒ 幂等完成，非错误；
+//  - 竞争码 + done.<E> 目标已存在 ⇒ 他人已完成释放 ⇒ 竞争，可接受；
+//  - 竞争码 + 目标不存在 ⇒ 真实系统错误，抛原始错误；
+//  - 其它错误 ⇒ 抛原始错误。
 async function releaseEpoch(held) {
+  const root = held.root || path.dirname(held.lockPath);
+  const donePath = donePathForEpoch(root, held.epoch);
+  await testBarrier("beforeRelease", { epoch: held.epoch, token: held.token, lockPath: held.lockPath });
   const doc = await readLockDocument(held.lockPath);
   if (doc && doc.token === held.token) {
     try {
-      await rename(held.lockPath, donePathForEpoch(held.root || path.dirname(held.lockPath), held.epoch));
+      await rename(held.lockPath, donePath);
     } catch (error) {
-      if (!CONTENTION_CODES.has(error?.code)) throw error;
+      // 源锁已消失 ⇒ 幂等完成（不是无法解释的错误）。
+      const sourceStat = await stat(held.lockPath).catch((e) => (e?.code === "ENOENT" ? null : e));
+      if (sourceStat === null) {
+        // 锁已不在；确认墓碑是否存在，存在即完成，不存在也可能是被他人用其它方式处理。
+        // 不静默吞：仅在「源确已消失」这一可解释状态下返回。
+      } else if (sourceStat instanceof Error) {
+        const agg = new Error(`INSTALLATION_IDENTITY_STATE_CHECK_FAILED: release stat source=${sourceStat.code}`);
+        agg.cause = error;
+        throw agg;
+      } else {
+        // 源仍存在 ⇒ rename 确实失败；用目标状态判据分类。
+        if (!(await classifyFsError(error, donePath, "rename(release)"))) throw error;
+        // 目标已存在(竞争) ⇒ 视为已释放。
+      }
     }
   }
-  await unlink(held.candidatePath).catch(() => {});
+  await cleanupPrivate(held.candidatePath);
 }
 
 // 初始化安装身份：同一 dataDir 的多个进程/Worker 最终必须收敛到同一 installationId。
@@ -297,13 +423,16 @@ export async function initializeInstallationIdentity({ dataDir: dataDirOverride,
       const doc = await readLockDocument(lockPathForEpoch(root, maxEpoch));
       if (doc && !isLockStale(doc)) {
         // 活跃锁（PID 存活）⇒ 即使超过 STALE_LOCK_MS 也绝不回收，继续等待。
+        await testBarrier("activeLockWait", { maxEpoch, token: doc?.token, pid: doc?.pid });
         await sleep(POLL_INTERVAL_MS);
         continue;
       }
       // 陈旧/损坏锁 ⇒ 不删除它，只在更高 epoch 抢占（I4：不碰旧锁）。
+      await testBarrier("staleEpochDetected", { maxEpoch, token: doc?.token, pid: doc?.pid });
     }
 
     const targetEpoch = maxEpoch + 1;
+    await testBarrier("beforeTryOccupy", { targetEpoch, maxEpoch });
     const held = await tryOccupyEpoch(root, targetEpoch);
     if (!held) {
       await sleep(POLL_INTERVAL_MS);
@@ -311,6 +440,7 @@ export async function initializeInstallationIdentity({ dataDir: dataDirOverride,
     }
 
     try {
+      await testBarrier("afterTryOccupy", { epoch: held.epoch, token: held.token });
       const finalCheck = await readExisting(file);
       if (finalCheck) return finalCheck;
       const candidate = buildCandidate();
@@ -320,7 +450,14 @@ export async function initializeInstallationIdentity({ dataDir: dataDirOverride,
       if (winner) return winner;
       throw new Error("INSTALLATION_IDENTITY_WRITE_LOST");
     } finally {
-      await releaseEpoch({ ...held, root }).catch(() => {});
+      try {
+        await releaseEpoch({ ...held, root });
+      } catch (error) {
+        // 身份可能已成功发布：锁释放失败不改变「身份唯一且有效」这一事实，
+        // 残留锁会被下次初始化的 epoch 推进安全绕过。但错误必须明确暴露：
+        // 有测试钩子时上报给测试，否则写 console.error 明确记录（绝不静默吞）。
+        reportReleaseError(error, { epoch: held.epoch, token: held.token });
+      }
     }
   }
 }

@@ -134,6 +134,8 @@ const ORDER = [
   "server-tx-db-check",
   // SERVER-TX-R1B：本地安装身份基础设施专项（真 Worker 并发初始化 + ownerId 校验）。
   "server-tx-r1b-identity-check",
+  // SERVER-TX-R1B-R2：确定性屏障竞争测试 + 系统错误分类（真实 initialize 流程注入点）。
+  "server-tx-r1b-barrier-check",
   // auth-key-parity：前后端 KEY 清洗规则逐用例一致（登记表第 13 行"后续可抽共享测试用例"）。
   // runtime-config-baseline：守住 server/core/runtime-config.js 的默认值
   // （超时 / 并发 / 缓存策略都是历史实测调校出来的，改了不报错、只改出图行为，
@@ -364,6 +366,7 @@ const FAST_ORDER = [
   "detail-screen-image-policy-check",
   "server-tx-db-check",
   "server-tx-r1b-identity-check",
+  "server-tx-r1b-barrier-check",
   "runtime-config-baseline-check",
   "auth-key-parity-check",
   "state-singleton-check",
@@ -512,6 +515,8 @@ const TOOLS = [
   "server-tx-r1b-identity-worker",
   // SERVER-TX-R1B lock lifecycle：测试专用协调 Worker，同上理由不独立执行。
   "server-tx-r1b-lock-coord-worker",
+  // SERVER-TX-R1B-R2：确定性屏障测试 Worker，同上理由不独立执行。
+  "server-tx-r1b-barrier-worker",
   // V11-RF-055 交付物：前端「块级克隆」advisory 档（只报不记账，恒以 0 退出）。
   // 放在 TOOLS 而不是 ORDER，理由与上面一致：它**不做断言**（不参与 ok、不写进
   // duplicateCount、不进基线、不影响 lint 棘轮），进断言顺序表只会让每次 run-all
