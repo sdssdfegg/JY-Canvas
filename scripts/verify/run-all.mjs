@@ -136,6 +136,8 @@ const ORDER = [
   "server-tx-r1b-identity-check",
   // SERVER-TX-R1B-R2：确定性屏障竞争测试 + 系统错误分类（真实 initialize 流程注入点）。
   "server-tx-r1b-barrier-check",
+  // SERVER-TX-R1C：本地数据备份与恢复基础设施专项（临时目录，真实备份-破坏-恢复-对比）。
+  "server-tx-r1c-backup-check",
   // auth-key-parity：前后端 KEY 清洗规则逐用例一致（登记表第 13 行"后续可抽共享测试用例"）。
   // runtime-config-baseline：守住 server/core/runtime-config.js 的默认值
   // （超时 / 并发 / 缓存策略都是历史实测调校出来的，改了不报错、只改出图行为，
@@ -367,6 +369,7 @@ const FAST_ORDER = [
   "server-tx-db-check",
   "server-tx-r1b-identity-check",
   "server-tx-r1b-barrier-check",
+  "server-tx-r1c-backup-check",
   "runtime-config-baseline-check",
   "auth-key-parity-check",
   "state-singleton-check",

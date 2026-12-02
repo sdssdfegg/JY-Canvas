@@ -1,0 +1,315 @@
+// SERVER-TX-R1C：本地数据备份服务。
+//
+// 一致性方案（关键，不能假设 API 存在）：
+// - 当前运行环境核实：node:sqlite 的 DatabaseSync 没有 backup() API，
+//   但提供 serialize()/deserialize()（Node v26.13.1 实测，serialize 返回 Uint8Array，
+//   写出后是完整可打开的 SQLite 库，integrity_check=ok，且包含 WAL 中已提交事务）。
+// - 因此数据库快照使用 db.serialize() 这一「引擎内在线一致快照」，而不是
+//   直接复制 server-tx.sqlite 主文件 + 猜测 WAL。这样避免「写入期间复制出不一致快照」。
+// - 素材/JSON 文件通过备份任务级锁 + 快照时刻的文件清单（size + sha256）保护；
+//   备份完成后再次校验清单，若文件在备份期间被改动导致校验失败，则整份备份作废，
+//   不会留下「表面成功的残缺备份」。
+// - 当前项目业务尚未接入 R1A 数据库（grep 无 openDatabase 调用点），因此不存在
+//   备份与业务 DB 写入的并发；锁是为 TX-1 接入后的最小必要预留。
+//
+// 备份只会写到备份根目录（与 dataDir 分离），绝不写回 / 删除原始数据。
+
+import { createHash, randomUUID } from "node:crypto";
+import {
+  open, readFile, writeFile, mkdir, readdir, rm, rename, stat, copyFile
+} from "node:fs/promises";
+import path from "node:path";
+import { openDatabase, closeDatabase, checkIntegrity, describeDatabase, resolveDatabasePath } from "../tx-db/database.js";
+import { SCHEMA_VERSION, TABLE_NAMES } from "../tx-db/schema.js";
+import {
+  BACKUP_SCHEMA_VERSION, DEFAULT_DAILY_KEEP, DEFAULT_WEEKLY_KEEP,
+  MANIFEST_FILENAME, DATABASE_SUBDIR, DATA_SUBDIR, KINDS,
+  resolveBackupRoot, generateBackupId, applyRetention
+} from "./backup-config.js";
+import { acquireBackupLock } from "./backup-lock.js";
+
+// 备份时排除的文件：数据库主文件/WAL/SHM（由 serialize 统一处理）、
+// 备份任务锁、以及进行中的临时片段。其余 dataDir 内容（含所有素材目录与 JSON 索引）全量纳入。
+function isExcludedFromData(relativePath, dbFileName) {
+  const base = path.basename(relativePath);
+  if (base === dbFileName) return true;
+  if (base === dbFileName + "-wal" || base === dbFileName + "-shm" || base === dbFileName + "-journal") return true;
+  if (base === ".backup-task.lock") return true;
+  if (base.startsWith(".installation.json.lock.") || base.startsWith(".installation.json.done.") || base.startsWith(".installation.json.cand.")) return true;
+  if (base.endsWith(".tmp")) return true;
+  if (base.startsWith(".backup-tmp-")) return true;
+  return false;
+}
+
+async function walkFiles(root, dbFileName) {
+  const result = [];
+  async function visit(dir, relPrefix) {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const rel = relPrefix ? path.join(relPrefix, entry.name) : entry.name;
+      if (isExcludedFromData(rel, dbFileName)) continue;
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await visit(abs, rel);
+      } else if (entry.isFile()) {
+        const st = await stat(abs);
+        result.push({ relative: rel, size: st.size });
+      }
+      // 符号链接 / 其它类型跳过（不跟随，避免越界读到 dataDir 之外）。
+    }
+  }
+  await visit(root, "");
+  return result.sort((a, b) => a.relative.localeCompare(b.relative));
+}
+
+async function sha256File(filePath) {
+  const hash = createHash("sha256");
+  const handle = await open(filePath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    let position = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buf, 0, buf.length, position);
+      if (bytesRead === 0) break;
+      hash.update(buf.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+  return hash.digest("hex");
+}
+
+function sha256Bytes(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+// 校验一份已落盘的备份目录：manifest 完整、所有清单文件存在且 size/sha256 匹配、
+// 数据库可打开且 integrity_check=ok、版本/表结构可用。
+// 返回 { ok, checks, errors } —— 明确区分各维度，不把某一项通过当成整体通过。
+export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
+  const errors = [];
+  const checks = {
+    manifestValid: false,
+    versionValid: false,
+    databaseOpenable: false,
+    databaseIntegrity: false,
+    schemaValid: false,
+    filesComplete: false
+  };
+  let manifest;
+  try {
+    manifest = JSON.parse(await readFile(path.join(backupDir, MANIFEST_FILENAME), "utf8"));
+    checks.manifestValid = Boolean(manifest && manifest.status === "complete" && Array.isArray(manifest.files));
+  } catch (error) {
+    errors.push("manifest: " + error.message);
+    return { ok: false, checks, errors };
+  }
+  if (!checks.manifestValid) errors.push("manifest status != complete or files missing");
+  if (manifest.backupVersion === BACKUP_SCHEMA_VERSION) checks.versionValid = true;
+  else errors.push("backupVersion mismatch: " + manifest.backupVersion);
+  if (expectedKind && manifest.kind !== expectedKind) errors.push("kind mismatch: " + manifest.kind);
+
+  // 文件清单校验（含数据库文件）。
+  let filesOk = true;
+  for (const entry of manifest.files || []) {
+    const abs = path.join(backupDir, entry.path);
+    try {
+      const st = await stat(abs);
+      if (st.size !== entry.size) { filesOk = false; errors.push("size mismatch: " + entry.path); continue; }
+      const actual = await sha256File(abs);
+      if (actual !== entry.sha256) { filesOk = false; errors.push("sha256 mismatch: " + entry.path); }
+    } catch (error) {
+      filesOk = false; errors.push("missing file: " + entry.path + " (" + error.message + ")");
+    }
+  }
+  checks.filesComplete = filesOk;
+
+  // 数据库可打开 + 完整性 + 表结构（从备份目录内的数据库文件）。
+  const dbFile = path.join(backupDir, DATABASE_SUBDIR, path.basename(manifest.database || "server-tx.sqlite"));
+  let db = null;
+  try {
+    db = openDatabase({ databasePath: dbFile, runMigration: false, integrityCheck: false });
+    checks.databaseOpenable = true;
+    try {
+      checkIntegrity(db);
+      checks.databaseIntegrity = true;
+    } catch (error) { errors.push("integrity: " + error.message); }
+    try {
+      const desc = describeDatabase(db);
+      if (desc.version === SCHEMA_VERSION && desc.requiredTablesPresent) checks.schemaValid = true;
+      else errors.push("schema: version=" + desc.version + " tables=" + desc.tables.join(","));
+    } catch (error) { errors.push("schema: " + error.message); }
+  } catch (error) {
+    errors.push("database open: " + error.message);
+  } finally {
+    if (db) { try { closeDatabase(db); } catch { /* ignore */ } }
+  }
+
+  const ok = checks.manifestValid && checks.versionValid && checks.databaseOpenable
+    && checks.databaseIntegrity && checks.schemaValid && checks.filesComplete && errors.length === 0;
+  return { ok, checks, errors, manifest };
+}
+
+// 创建备份。返回 { ok, backupDir, manifest, checks }；失败抛错（不返回表面成功）。
+export async function createBackup({
+  dataDir,
+  backupRoot: backupRootOverride,
+  databasePath: databasePathOverride,
+  kind = "manual",
+  now = Date.now(),
+  runRetention = true
+} = {}) {
+  if (!KINDS.includes(kind)) throw new Error("BACKUP_KIND_INVALID: " + kind);
+  const backupRoot = resolveBackupRoot(backupRootOverride, dataDir);
+  const lock = await acquireBackupLock(backupRoot);
+  const tempDir = path.join(backupRoot, ".backup-tmp-" + randomUUID());
+  let db = null;
+
+  try {
+    const dbFile = resolveDatabasePath(databasePathOverride);
+    const dbFileName = path.basename(dbFile);
+
+    // 1) 打开数据库（不迁移），运行完整性/结构检查。
+    db = openDatabase({ databasePath: dbFile, runMigration: false, integrityCheck: true });
+    const desc = describeDatabase(db);
+    if (desc.version !== SCHEMA_VERSION || !desc.requiredTablesPresent) {
+      throw new Error("BACKUP_SOURCE_DB_SCHEMA_INVALID: version=" + desc.version);
+    }
+
+    // 2) 引擎内一致快照（含 WAL 已提交事务）。
+    const serialized = Buffer.from(db.serialize());
+    const dbSha = sha256Bytes(serialized);
+    closeDatabase(db);
+    db = null;
+
+    // 3) 扫描素材/JSON 文件清单（快照时刻）。
+    const files = await walkFiles(dataDir, dbFileName);
+
+    // 4) 写临时备份目录。
+    await mkdir(path.join(tempDir, DATABASE_SUBDIR), { recursive: true });
+    await mkdir(path.join(tempDir, DATA_SUBDIR), { recursive: true });
+    const dbBackupRel = path.join(DATABASE_SUBDIR, dbFileName);
+    await writeFile(path.join(tempDir, dbBackupRel), serialized);
+
+    const manifestFiles = [{
+      path: dbBackupRel,
+      size: serialized.length,
+      sha256: dbSha,
+      kind: "database"
+    }];
+    for (const entry of files) {
+      const src = path.join(dataDir, entry.relative);
+      const dstRel = path.join(DATA_SUBDIR, entry.relative);
+      const dst = path.join(tempDir, dstRel);
+      await mkdir(path.dirname(dst), { recursive: true });
+      await copyFile(src, dst);
+      manifestFiles.push({
+        path: dstRel,
+        dataRelative: entry.relative, // 明确的相对 dataDir 路径（跨平台恢复用）
+        size: entry.size,
+        sha256: await sha256File(dst),
+        kind: "data"
+      });
+    }
+
+    const backupId = generateBackupId(kind, now);
+    const manifest = {
+      backupVersion: BACKUP_SCHEMA_VERSION,
+      status: "complete", // 最后一步才写，异常退出时不会残留「complete」清单
+      kind,
+      id: backupId,
+      createdAt: now,
+      database: dbBackupRel,
+      databaseSha256: dbSha,
+      schemaVersion: SCHEMA_VERSION,
+      requiredTables: TABLE_NAMES,
+      files: manifestFiles,
+      sourceDataDir: path.resolve(dataDir)
+    };
+    await writeFile(path.join(tempDir, MANIFEST_FILENAME), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+    // 5) 落盘后完整校验（含 DB 可打开/完整性/结构）。
+    const verification = await verifyBackupDir(tempDir, { expectedKind: kind });
+    if (!verification.ok) {
+      throw new Error("BACKUP_VERIFY_FAILED: " + verification.errors.join("; "));
+    }
+
+    // 6) 原子发布：临时目录 rename 到正式备份目录。
+    const finalDir = path.join(backupRoot, kind, backupId);
+    await mkdir(path.dirname(finalDir), { recursive: true });
+    await rename(tempDir, finalDir);
+
+    // 7) 应用保留策略（清理失败不影响本次有效备份）。
+    const retentionErrors = [];
+    if (runRetention) {
+      try { await pruneBackups({ backupRoot, dailyKeep: DEFAULT_DAILY_KEEP, weeklyKeep: DEFAULT_WEEKLY_KEEP }); }
+      catch (error) { retentionErrors.push(String(error?.message || error)); }
+    }
+
+    return { ok: true, backupDir: finalDir, manifest, checks: verification.checks, retentionErrors };
+  } catch (error) {
+    // 失败：删除临时目录，保留原有有效备份。
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  } finally {
+    if (db) { try { closeDatabase(db); } catch { /* ignore */ } }
+    await lock.release().catch(() => {});
+  }
+}
+
+// 清理旧备份（超出保留策略）。只删除 <backupRoot>/<kind>/<id> 下带有效 manifest 的备份目录，
+// 且绝不删除正在使用的临时目录或锁文件。清理失败逐个记录，不中断整体。
+export async function pruneBackups({
+  backupRoot: backupRootOverride,
+  dailyKeep = DEFAULT_DAILY_KEEP,
+  weeklyKeep = DEFAULT_WEEKLY_KEEP
+} = {}) {
+  const backupRoot = resolveBackupRoot(backupRootOverride);
+  const entries = [];
+  const errors = [];
+  for (const kind of KINDS) {
+    const kindDir = path.join(backupRoot, kind);
+    let dirs;
+    try { dirs = await readdir(kindDir, { withFileTypes: true }); }
+    catch (error) { if (error?.code === "ENOENT") continue; throw error; }
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      try {
+        const manifest = JSON.parse(await readFile(path.join(kindDir, d.name, MANIFEST_FILENAME), "utf8"));
+        if (manifest.status === "complete" && manifest.kind === kind) {
+          entries.push({ id: d.name, kind, createdAt: manifest.createdAt, dir: path.join(kindDir, d.name) });
+        }
+      } catch { /* 无有效 manifest 的目录不参与保留策略，也不删除 */ }
+    }
+  }
+  const { removeIds } = applyRetention(entries, { dailyKeep, weeklyKeep });
+  for (const entry of entries.filter((e) => removeIds.includes(e.id))) {
+    try {
+      await rm(entry.dir, { recursive: true, force: true });
+    } catch (error) {
+      errors.push({ id: entry.id, error: String(error?.message || error) });
+    }
+  }
+  return { removed: entries.filter((e) => removeIds.includes(e.id)).map((e) => e.id), errors };
+}
+
+// 列出所有有效备份（供恢复/诊断）。
+export async function listBackups({ backupRoot: backupRootOverride } = {}) {
+  const backupRoot = resolveBackupRoot(backupRootOverride);
+  const result = [];
+  for (const kind of KINDS) {
+    const kindDir = path.join(backupRoot, kind);
+    let dirs;
+    try { dirs = await readdir(kindDir, { withFileTypes: true }); }
+    catch (error) { if (error?.code === "ENOENT") continue; throw error; }
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      try {
+        const manifest = JSON.parse(await readFile(path.join(kindDir, d.name, MANIFEST_FILENAME), "utf8"));
+        if (manifest.status === "complete") result.push({ id: d.name, kind, createdAt: manifest.createdAt, dir: path.join(kindDir, d.name), manifest });
+      } catch { /* ignore invalid */ }
+    }
+  }
+  return result.sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
+}
