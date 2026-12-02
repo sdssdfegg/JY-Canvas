@@ -62,7 +62,7 @@ async function walkFiles(root, dbFileName) {
   return result.sort((a, b) => a.relative.localeCompare(b.relative));
 }
 
-async function sha256File(filePath) {
+export async function sha256File(filePath) {
   const hash = createHash("sha256");
   const handle = await open(filePath, "r");
   try {

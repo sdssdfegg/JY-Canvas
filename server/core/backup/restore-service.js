@@ -21,27 +21,10 @@ import {
   MANIFEST_FILENAME, resolveBackupRoot, KINDS
 } from "./backup-config.js";
 import { acquireBackupLock } from "./backup-lock.js";
-import { verifyBackupDir } from "./backup-service.js";
+import { verifyBackupDir, sha256File } from "./backup-service.js";
 
 async function exists(filePath) {
   try { await stat(filePath); return true; } catch (error) { if (error?.code === "ENOENT") return false; throw error; }
-}
-
-async function sha256File(filePath) {
-  const { createHash } = await import("node:crypto");
-  const hash = createHash("sha256");
-  const handle = await (await import("node:fs/promises")).open(filePath, "r");
-  try {
-    const buf = Buffer.allocUnsafe(64 * 1024);
-    let position = 0;
-    for (;;) {
-      const { bytesRead } = await handle.read(buf, 0, buf.length, position);
-      if (bytesRead === 0) break;
-      hash.update(buf.subarray(0, bytesRead));
-      position += bytesRead;
-    }
-  } finally { await handle.close(); }
-  return hash.digest("hex");
 }
 
 // 找到备份目录：按 backupRoot/kind/id 或 backupRoot/id（遍历 kind）解析。
