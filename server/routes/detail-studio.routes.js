@@ -37,6 +37,7 @@ import { parseModeCTidy } from "../features/detail-studio/intake/mode-c.js";
 import { analyzeProductStrategy } from "../features/detail-studio/planning/analyze-strategy.js";
 import { directVisualPlan, planningTierForCount, directorTargetScreenCount } from "../features/detail-studio/planning/director-visual.js";
 import { compileScreenPlan, recompileForFreeze } from "../features/detail-studio/planning/compile-screen.js";
+import { runFullPlanning } from "../features/detail-studio/planning/run-planning.js";
 import { runQualityCheck } from "../features/detail-studio/planning/qc-review.js";
 import { logPlanningCall } from "../core/planning-call-log.js";
 import { registerDetailStudioVersionRoutes } from "../features/detail-studio/versions/version-routes.js";
@@ -264,6 +265,70 @@ export function registerDetailStudioRoutes(app) {
       res.json({ ok: true, project: updated });
     } catch (error) {
       respondDetailStudioError(res, error, "冻结提示词失败");
+    }
+  });
+
+  // ── 一键策划（生成分段提示词）：analyze → director → compile 一次编排 ──
+  // 复用现有三个规划模块，不重复实现 LLM 调用；任一阶段失败明确返回 stage，
+  // 绝不产出 0 屏"成功"。落库 planning 补丁（分析/分屏/冻结提示词一次写入）。
+  app.post("/api/detail-studio/projects/:id/planning/run", async (req, res) => {
+    const startedAt = Date.now();
+    let lastStage = "load";
+    let out = null;
+    try {
+      const project = await getDetailStudioProject(req.params.id);
+      if (!project) return res.status(404).json({ ok: false, message: "项目不存在", stage: "load" });
+      const payload = detailStudioPayload(req);
+      const textModel = String((project.modelConfig && project.modelConfig.textModel) || payload.textModel || "").trim();
+      const controller = new AbortController();
+      // analyze 60s + director 180s 分档，总超时取上限 240s；逐阶段日志分别记录。
+      const timer = setTimeout(() => controller.abort(), 240000);
+      try {
+        out = await runFullPlanning({ project, apiKey: payload.apiKey, textModel, signal: controller.signal });
+        lastStage = out.ok ? "done" : out.stage;
+      } finally {
+        clearTimeout(timer);
+        // 编排元数据日志（绝不记 KEY/提示词/上游正文）。
+        await logPlanningCall({
+          stage: "run(" + lastStage + ")",
+          model: textModel,
+          durationMs: Date.now() - startedAt,
+          upstreamStatus: out && out.upstreamStatus !== undefined ? out.upstreamStatus : null,
+          responseChars: 0,
+          outputScreenCount: out && out.screens ? out.screens.length : null,
+          errorClass: out && !out.ok ? (out.errorClass || "unknown") : null,
+          ok: out ? out.ok === true : false
+        });
+      }
+      if (!out.ok) {
+        return res.status(out.stage === "compile" ? 500 : 502).json({
+          ok: false,
+          stage: out.stage,
+          message: out.message,
+          errorClass: out.errorClass,
+          suggestion: out.suggestion,
+          upstreamStatus: out.upstreamStatus
+        });
+      }
+      const updated = await updateDetailStudioProject(req.params.id, { planning: out.planningPatch });
+      res.json({
+        ok: true,
+        stages: out.stages,
+        durationMs: out.durationMs,
+        analysis: out.analysis,
+        industryId: out.industryId,
+        appliedOptions: out.appliedOptions,
+        appliedOptionsComplete: out.appliedOptionsComplete,
+        completeness: out.completeness,
+        vision: out.vision,
+        screens: out.screens,
+        narrativeSummary: out.narrativeSummary,
+        visualDNA: out.visualDNA,
+        frozenPrompts: out.frozenPrompts,
+        project: updated
+      });
+    } catch (error) {
+      respondDetailStudioError(res, error, "一键策划失败");
     }
   });
 

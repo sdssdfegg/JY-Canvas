@@ -1272,6 +1272,13 @@
   color: var(--muted);
 }
 
+/* 一键策划：每屏最终提示词（展示 == 生成端发送 == 冻结落库）。 */
+.dsScreenPrompt {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
 .dsCompileList {
   display: grid;
   gap: var(--space-2);

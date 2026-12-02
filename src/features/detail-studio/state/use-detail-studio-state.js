@@ -25,6 +25,7 @@ import {
   parseModeCPrompt,
   probeDetailStudioImage,
   probeDetailStudioText,
+  runDetailStudioPlanning,
   saveDetailStudioModeCRawPrompt,
   saveDetailStudioProductData,
   startDetailStudioGeneration,
@@ -106,6 +107,9 @@ export function useDetailStudioState() {
   const [directorRunning, setDirectorRunning] = useState(false);
   const [directorWaitingSec, setDirectorWaitingSec] = useState(0);
   const [directorError, setDirectorError] = useState(null);
+  // 一键策划（生成分段提示词）运行状态：阶段文案可见，避免"转圈无反馈"。
+  const [planningRunning, setPlanningRunning] = useState(false);
+  const [planningStage, setPlanningStage] = useState("");
   const directorTimerRef = useRef(null);
   // V212 P1：前端逐屏直调 generateImages 的后台批次进行中标记，防止重复点击导致同一屏二次扣费。
   const generatingRef = useRef(false);
@@ -462,6 +466,50 @@ export function useDetailStudioState() {
     }
   }, [currentProject]);
 
+  // ── 一键策划（生成分段提示词）：analyze → director → compile 一次编排 ──
+  // 一次点击产出真实分屏结果与每屏提示词（界面展示 == 生成端发送 == 冻结落库）。
+  const runPlanning = useCallback(async () => {
+    if (!currentProject) return null;
+    const apiKey = readDetailStudioApiKey();
+    if (!apiKey && !hasServerKey) {
+      setError("请到设置页填写 API Key（全画板只在设置页填一次，其他视图不重复输入）");
+      return null;
+    }
+    setPlanningRunning(true);
+    setPlanningStage("准备中");
+    setBusy(true);
+    setError("");
+    setNotice("");
+    setDirectorError(null);
+    try {
+      const res = await runDetailStudioPlanning(currentProject.id, {
+        apiKey,
+        textModel: (currentProject.modelConfig && currentProject.modelConfig.textModel) || ""
+      });
+      setCurrentProject(res.project);
+      setNotice("已生成 " + (res.screens ? res.screens.length : 0) + " 屏分段提示词，请逐屏确认后再生成");
+      return res;
+    } catch (err) {
+      const payload = (err && err.payload) ? err.payload : {};
+      const message = payload.message || errorMessage(err, "生成分段提示词失败");
+      const stage = payload.stage || "";
+      setError(stage ? "[" + stage + "] " + message : message);
+      if (stage === "director") {
+        setDirectorError({
+          message,
+          errorClass: payload.errorClass || null,
+          suggestion: payload.suggestion || null,
+          upstreamStatus: payload.upstreamStatus !== undefined ? payload.upstreamStatus : null
+        });
+      }
+      return null;
+    } finally {
+      setPlanningRunning(false);
+      setPlanningStage("");
+      setBusy(false);
+    }
+  }, [currentProject, hasServerKey]);
+
   // ── 阶段 3 规划批次①：商品分析 + 电商策划（1 次模型调用）──
   const analyzeProject = useCallback(async () => {
     if (!currentProject) return null;
@@ -694,6 +742,8 @@ export function useDetailStudioState() {
     directorRunning,
     directorWaitingSec,
     directorError,
+    planningRunning,
+    planningStage,
     refresh,
     createProject,
     ensureDraftProject,
@@ -708,6 +758,7 @@ export function useDetailStudioState() {
     saveModeCRawPrompt,
     parseModeC,
     freezeModeC,
+    runPlanning,
     analyzeProject,
     directorProject,
     compilePrompts,

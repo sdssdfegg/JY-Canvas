@@ -301,6 +301,8 @@ const ORDER = [
   // V212-R1（2026-11-13）：生图结果回写状态机端到端门禁——registerBatch→begin→result 三终态 +
   // 旧 canTransition guard 静态判红 + ≥7 条负向对照；沙盒 data 根、零上游，进 --fast 快速子集。
   "detail-studio-generation-writeback-check",
+  // DETAIL-STUDIO-FRAMEWORK：工作区入口 + 一键策划真实数据流（mock 上游、临时目录）。
+  "detail-studio-framework-check",
   // V212-R1（2026-11-13）：生图 FormData 字段集同构 / deferAutoSave 数据边界 / 结果目录隔离 /
   // 结果可见性门禁——共享构造器 vs 一键详情 vs 服务端单屏编辑逐项比对 + 动态 FormData 构造，
   // 纯静态与 Node 原生 API、零上游，进 --fast 快速子集。
@@ -452,6 +454,7 @@ const FAST_ORDER = [
   "detail-v2-engineering-chain-check",
   // V212-R1（2026-11-13）：生图结果回写状态机端到端门禁（沙盒、零上游、进 --fast 快速子集）。
   "detail-studio-generation-writeback-check",
+  "detail-studio-framework-check",
   // V212-R1（2026-11-13）：form 同构 / deferAutoSave / 结果目录隔离门禁（零上游、进 --fast 快速子集）。
   "detail-studio-image-form-parity-check",
   // V210（2026-11-12）：导演分屏链路稳定性与可观测性门禁（规划调用元数据日志零敏感字段 +

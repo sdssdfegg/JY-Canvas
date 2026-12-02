@@ -126,6 +126,12 @@ export function freezeModeCPrompt(id, frozenPrompt) {
   }, "冻结提示词失败");
 }
 
+// ── 一键策划（生成分段提示词）：analyze → director → compile 一次编排 ──
+// 一次点击产出真实分屏结果 + 每屏提示词；失败返回明确 stage（不产出 0 屏"成功"）。
+export function runDetailStudioPlanning(id, { apiKey = "", textModel = "" } = {}) {
+  return postJson(BASE + "/projects/" + encodeURIComponent(id) + "/planning/run", { apiKey, textModel }, "生成分段提示词失败");
+}
+
 // ── 阶段 3 规划批次①（商品分析 + 电商策划）：1 次模型调用，返回结构化 JSON ──
 // KEY 由前端从全局设置读取后透传（不在本视图落盘）。落库到 project.planning。
 export function analyzeDetailStudio(id, { apiKey = "", textModel = "" } = {}) {

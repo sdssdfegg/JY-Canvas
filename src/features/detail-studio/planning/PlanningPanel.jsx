@@ -92,9 +92,10 @@ function AnalyzeSection({ state, planning }) {
   );
 }
 
-function ScreenCard({ screen }) {
+function ScreenCard({ screen, prompt }) {
   const composition = screen.composition || {};
   const copy = screen.copy || {};
+  const finalPrompt = String(prompt || "").trim();
   return (
     <div className="dsScreenCard">
       <div className="dsScreenCardHead">
@@ -104,6 +105,7 @@ function ScreenCard({ screen }) {
       </div>
       <p className="dsScreenGoal">{screen.goal || "（无目标描述）"}</p>
       <div className="dsScreenMeta">
+        <span><b>营销任务</b>：{screen.moduleName || "（无）"}</span>
         <span><b>构图</b>：{composition.layout || "（无）"}</span>
         <span><b>视觉占比</b>：{composition.visualWeight ?? 0.6}</span>
         <span><b>参考图</b>：{composition.referenceNeed || "product"}</span>
@@ -115,6 +117,11 @@ function ScreenCard({ screen }) {
       {copy.tags && copy.tags.length ? (
         <div className="dsTagList">{copy.tags.map((t, i) => <span key={i} className="dsTag">{t}</span>)}</div>
       ) : null}
+      {/* TX-1 框架：界面展示的最终提示词 == 服务端生成端实际发送（同一份 frozenPrompts）。 */}
+      <div className="dsScreenPrompt">
+        <span className="dsFieldLabel">最终生图提示词</span>
+        <textarea className="dsCompileText" readOnly value={finalPrompt || "（尚无提示词）"} rows={Math.max(3, Math.ceil(finalPrompt.length / 60))} />
+      </div>
       <div className="dsFactList">
         {(screen.productFacts || []).map((f, i) => <FactChip key={i} fact={f} />)}
       </div>
@@ -145,10 +152,42 @@ function DirectorErrorBanner({ state }) {
   );
 }
 
+// 一键策划：一次点击走完 analyze → director → compile，产出真实分屏结果与每屏提示词。
+function RunPlanningSection({ state, planning }) {
+  const screens = planning.screens || [];
+  const running = state.planningRunning;
+  return (
+    <Panel>
+      <ModuleHeader
+        icon={<Sparkles size={16} />}
+        title="生成分段提示词"
+        subtitle="一次调用完成商品理解 → 营销策划 → 分屏 → 确定性编译，产出每屏真实提示词"
+        action={
+          <Button
+            size="sm"
+            tone="primary"
+            loading={running}
+            disabled={running || !state.currentProject}
+            onClick={() => void state.runPlanning()}
+          >
+            {running ? (state.planningStage || "生成中…") : screens.length ? "重新生成分段提示词" : "生成分段提示词"}
+          </Button>
+        }
+      />
+      {!screens.length ? (
+        <p className="dsPlanHint">先创建项目并上传商品原图、填写商品资料，再点击「生成分段提示词」。</p>
+      ) : (
+        <p className="dsPlanReady">✓ 已生成 {screens.length} 屏。请逐屏核对标题、营销任务、文案与提示词，确认后再生成图片。</p>
+      )}
+    </Panel>
+  );
+}
+
 function DirectorSection({ state, planning }) {
   const screens = planning.screens || [];
   const isRunning = state.directorRunning;
   const waitSec = state.directorWaitingSec;
+  const frozen = planning.frozenPrompts || {};
   return (
     <Panel>
       <ModuleHeader
@@ -168,7 +207,7 @@ function DirectorSection({ state, planning }) {
         <p className="dsPlanHint">先完成商品分析，再生成分屏方案（1 次模型调用，产出结构化屏数组）。</p>
       ) : (
         <div className="dsScreenList">
-          {screens.map((s) => <ScreenCard key={s.id} screen={s} />)}
+          {screens.map((s) => <ScreenCard key={s.id || s.index} screen={s} prompt={frozen[s.id] || frozen[String(s.index)]} />)}
         </div>
       )}
     </Panel>
@@ -300,6 +339,7 @@ export function PlanningPanel({ state }) {
   return (
     <div className="dsPlanColumn">
       {state.directorError ? <DirectorErrorBanner state={state} /> : null}
+      <RunPlanningSection state={state} planning={planning} />
       <AnalyzeSection state={state} planning={planning} />
       <DirectorSection state={state} planning={planning} />
       <FreezeSection state={state} planning={planning} />

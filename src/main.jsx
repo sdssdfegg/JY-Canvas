@@ -96,6 +96,8 @@ const LazyOutfitWorkflow = React.lazy(() => import("./outfit-workflow.jsx"));
 const LazyImageEditorPanel = React.lazy(() => import("./image-editor.jsx"));
 // V143：AI 无限画布 MVP-1（隔离 feature，懒加载，不进首屏主包）。
 const LazyAiCanvas = React.lazy(() => import("./features/ai-canvas/ai-canvas-view.jsx"));
+// 详情创作工作区：独立 feature，懒加载；与旧 detail-main 严格隔离，不进首屏主包。
+const LazyDetailStudio = React.lazy(() => import("./features/detail-studio/components/DetailStudioView.jsx"));
 
 
 
@@ -1062,6 +1064,12 @@ function App() {
             markDeferredFeature={markDeferredFeature}
             onOpenPromptAssistant={() => setIsPromptAssistantOpen(true)}
           />
+        ) : activeView === "detail-studio" ? (
+          <ErrorBoundary key="detail-studio">
+            <React.Suspense fallback={VIEW_LOADING}>
+              <LazyDetailStudio />
+            </React.Suspense>
+          </ErrorBoundary>
         ) : activeView === "reference-remix" ? (
           <ReferenceRemixView
             referenceApi={referenceApi}

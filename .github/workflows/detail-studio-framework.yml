@@ -1,0 +1,85 @@
+name: DETAIL-STUDIO Framework (Node 24 Ubuntu + Windows)
+
+# 详情创作工作区框架建设专项验证。
+# 验证工作区入口接线 + 一键策划真实数据流（mock 上游，零 KEY/零费用）+ 旧功能回归。
+# 不创建 PR、不合并、不发版。真实 KEY / 真机出图不在本 workflow 范围。
+
+on:
+  push:
+    branches:
+      - feat/detail-studio-framework
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: detail-studio-framework-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Node 24 · ${{ matrix.os }} · detail-studio framework
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Runtime info
+        shell: bash
+        run: |
+          echo "Node: $(node --version)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
+          echo "OS: ${RUNNER_OS}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Detail-studio framework专项（入口 + 一键策划真实数据流）
+        run: node scripts/verify/detail-studio-framework-check.mjs
+
+      - name: 旧详情资产持久化回归
+        run: node scripts/verify/detail-asset-persistence-check.mjs
+
+      - name: 屏级参考图与七维继承回归
+        run: node scripts/verify/detail-screen-reference-check.mjs
+
+      - name: 一键详情工程链回归（D1-A）
+        run: node scripts/verify/detail-v2-engineering-chain-check.mjs
+
+      - name: 生图结果回写状态机回归
+        run: node scripts/verify/detail-studio-generation-writeback-check.mjs
+
+      - name: lint
+        run: npm run lint
+
+      - name: build
+        run: npm run build
+
+      - name: build:assets
+        run: npm run build:assets
+
+      - name: npm run check（诊断，历史失败基线对照）
+        continue-on-error: true
+        shell: bash
+        run: npm run check 2>&1 | tee npm-check.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: detail-studio-framework-${{ matrix.os }}-logs
+          path: npm-check.log
+          if-no-files-found: warn
+          retention-days: 30
