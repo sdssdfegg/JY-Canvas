@@ -3,8 +3,13 @@
 // 只提供表级读写原语，不构成业务接口；现有 /api/detail-assets 等路由不调用本模块。
 // 所有写操作都接收 db 连接，由调用方用 withTransaction 明确事务边界。
 
+import { requireValidOwnerId } from "../identity/owner-id.js";
+
+// SERVER-TX-R1B：不再有 "installation-local" 默认回退。
+// 生产写入必须显式提供有效 ownerId（由服务端身份模块 getCurrentOwnerId() 提供），
+// 缺失/无效一律抛错，避免静默把所有资产归到同一个伪身份。
 function normalizeOwner(ownerId) {
-  return String(ownerId || "installation-local");
+  return requireValidOwnerId(ownerId);
 }
 
 // ---------- assets ----------

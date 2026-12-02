@@ -47,6 +47,11 @@ const dbPath = path.join(tempRoot, "server-tx.sqlite");
 const uuid = () => globalThis.crypto?.randomUUID?.() ||
   "id-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
 
+// SERVER-TX-R1B：repository 现强制 ownerId 为 `local:<uuid>`。
+// 测试用稳定合法 owner 替换原先的占位字符串（断言强度不变）。
+const TEST_OWNER = "local:11111111-1111-4111-8111-111111111111";
+const OTHER_TEST_OWNER = "local:22222222-2222-4222-8222-222222222222";
+
 let passed = 0;
 const failed = [];
 const check = async (name, task) => {
@@ -110,7 +115,7 @@ try {
   await check("D 插入和读取数据", async () => {
     const id = uuid();
     withTransaction(db, (tx) => insertAsset(tx, {
-      assetId: id, ownerId: "test-owner", role: "screen-reference",
+      assetId: id, ownerId: TEST_OWNER, role: "screen-reference",
       storageKey: "store/" + id + ".png", mimeType: "image/png", sizeBytes: 10, sha256: "abc",
       state: "available", fileState: "final"
     }));
@@ -124,8 +129,8 @@ try {
   await check("E 事务提交", async () => {
     const id = uuid();
     withTransaction(db, (tx) => {
-      insertAsset(tx, { assetId: id, ownerId: "o", role: "product", storageKey: "store/" + id });
-      insertOperation(tx, { operationId: id, ownerId: "o", operationType: "upload", status: "available" });
+      insertAsset(tx, { assetId: id, ownerId: TEST_OWNER, role: "product", storageKey: "store/" + id });
+      insertOperation(tx, { operationId: id, ownerId: TEST_OWNER, operationType: "upload", status: "available" });
     });
     assert.ok(getAsset(db, id));
     assert.ok(getOperation(db, id));
@@ -134,7 +139,7 @@ try {
   await check("F 事务回滚", async () => {
     const id = uuid();
     assert.throws(() => withTransaction(db, (tx) => {
-      insertAsset(tx, { assetId: id, ownerId: "o", role: "product", storageKey: "store/" + id });
+      insertAsset(tx, { assetId: id, ownerId: TEST_OWNER, role: "product", storageKey: "store/" + id });
       throw new Error("force rollback");
     }), /force rollback/);
     assert.equal(getAsset(db, id), null);
@@ -143,22 +148,22 @@ try {
   await check("G 唯一约束", async () => {
     const id1 = uuid(), id2 = uuid();
     withTransaction(db, (tx) => insertAsset(tx, {
-      assetId: id1, ownerId: "o", role: "product", storageKey: "duplicate-key"
+      assetId: id1, ownerId: TEST_OWNER, role: "product", storageKey: "duplicate-key"
     }));
     assert.throws(() => withTransaction(db, (tx) => insertAsset(tx, {
-      assetId: id2, ownerId: "o", role: "product", storageKey: "duplicate-key"
+      assetId: id2, ownerId: TEST_OWNER, role: "product", storageKey: "duplicate-key"
     })), /UNIQUE/i);
     // operation 幂等键唯一：同一 owner+type+key 重复必须被拒
     withTransaction(db, (tx) => insertOperation(tx, {
-      operationId: uuid(), ownerId: "idem-o", operationType: "upload", status: "received", idempotencyKey: "key-1"
+      operationId: uuid(), ownerId: TEST_OWNER, operationType: "upload", status: "received", idempotencyKey: "key-1"
     }));
     assert.throws(() => withTransaction(db, (tx) => insertOperation(tx, {
-      operationId: uuid(), ownerId: "idem-o", operationType: "upload", status: "received", idempotencyKey: "key-1"
+      operationId: uuid(), ownerId: TEST_OWNER, operationType: "upload", status: "received", idempotencyKey: "key-1"
     })), /UNIQUE/i);
   });
 
   await check("G2 幂等键：有键防重复 / 无键允许多条（R1A 自审修复）", async () => {
-    const owner = "idem-fix-owner";
+    const owner = TEST_OWNER;
     const type = "upload";
     // (1) 有键：同一 owner+type+key 只能一条
     withTransaction(db, (tx) => insertOperation(tx, {
@@ -169,7 +174,7 @@ try {
     })), /UNIQUE/i, "有幂等键时重复必须被拒");
     // 相同键但不同 owner / 不同 type 应允许
     withTransaction(db, (tx) => insertOperation(tx, {
-      operationId: uuid(), ownerId: "other-owner", operationType: type, status: "received", idempotencyKey: "shared-key"
+      operationId: uuid(), ownerId: OTHER_TEST_OWNER, operationType: type, status: "received", idempotencyKey: "shared-key"
     }));
     withTransaction(db, (tx) => insertOperation(tx, {
       operationId: uuid(), ownerId: owner, operationType: "release", status: "received", idempotencyKey: "shared-key"
@@ -179,12 +184,12 @@ try {
     const noKeyIds = [uuid(), uuid(), uuid(), uuid()];
     for (const opId of noKeyIds) {
       withTransaction(db, (tx) => insertOperation(tx, {
-        operationId: opId, ownerId: "keyless-owner", operationType: "upload", status: "received"
+        operationId: opId, ownerId: OTHER_TEST_OWNER, operationType: "upload", status: "received"
         // 故意不传 idempotencyKey
       }));
     }
     const rows = db.prepare(`SELECT COUNT(*) AS n FROM operations
-      WHERE owner_id='keyless-owner' AND operation_type='upload' AND idempotency_key=''`).get();
+      WHERE owner_id=? AND operation_type='upload' AND idempotency_key=''`).get(OTHER_TEST_OWNER);
     assert.equal(Number(rows.n), 4, "无幂等键时应允许同一 owner+type 创建多条");
 
     // (3) 部分唯一索引确实存在且为 partial（带 WHERE 条件）
@@ -233,7 +238,7 @@ try {
     // 升级后：无键允许多条
     for (const id of [uuid(), uuid()]) {
       withTransaction(upgraded, (tx) => insertOperation(tx, {
-        operationId: id, ownerId: "o", operationType: "upload", status: "received"
+        operationId: id, ownerId: TEST_OWNER, operationType: "upload", status: "received"
       }));
     }
     assert.equal(Number(upgraded.prepare("SELECT COUNT(*) AS n FROM operations WHERE idempotency_key=''").get().n), 2);
@@ -251,7 +256,7 @@ try {
     })), /FOREIGN KEY/i);
     // asset_references.asset_id -> assets
     assert.throws(() => withTransaction(db, (tx) => insertReference(tx, {
-      referenceId: uuid(), assetId: "missing-asset", referenceType: "draft"
+      referenceId: uuid(), assetId: "missing-asset", referenceType: "draft", ownerId: TEST_OWNER
     })), /FOREIGN KEY/i);
   });
 
@@ -377,7 +382,7 @@ try {
     let lockedError = null;
     try {
       withTransaction(waiter, (tx) => insertAsset(tx, {
-        assetId: uuid(), ownerId: "o", role: "product", storageKey: "lock/wait/" + uuid()
+        assetId: uuid(), ownerId: TEST_OWNER, role: "product", storageKey: "lock/wait/" + uuid()
       }));
     } catch (e) {
       lockedError = e;
@@ -391,7 +396,7 @@ try {
     holder.exec("COMMIT");
     const id = uuid();
     withTransaction(waiter, (tx) => insertAsset(tx, {
-      assetId: id, ownerId: "o", role: "product", storageKey: "lock/after/" + id
+      assetId: id, ownerId: TEST_OWNER, role: "product", storageKey: "lock/after/" + id
     }));
     assert.ok(getAsset(waiter, id));
     closeDatabase(holder);
@@ -401,7 +406,7 @@ try {
   await check("K 关闭后重新打开，数据仍存在", async () => {
     const id = uuid();
     withTransaction(db, (tx) => insertAsset(tx, {
-      assetId: id, ownerId: "o", role: "product", storageKey: "persist/" + id
+      assetId: id, ownerId: TEST_OWNER, role: "product", storageKey: "persist/" + id
     }));
     closeDatabase(db);
     const reopened = openDatabase({ databasePath: dbPath });
@@ -443,7 +448,7 @@ try {
     const db3 = openDatabase({ databasePath: dbPath });
     const id = uuid();
     withTransaction(db, (tx) => insertAsset(tx, {
-      assetId: id, ownerId: "o", role: "product", storageKey: "multi/" + id
+      assetId: id, ownerId: TEST_OWNER, role: "product", storageKey: "multi/" + id
     }));
     assert.ok(getAsset(db2, id));
     assert.ok(getAsset(db3, id));
@@ -461,7 +466,7 @@ try {
     // 回滚后连接仍可用
     const id = uuid();
     withTransaction(leakDb, (tx) => insertAsset(tx, {
-      assetId: id, ownerId: "o", role: "product", storageKey: "leak/" + id
+      assetId: id, ownerId: TEST_OWNER, role: "product", storageKey: "leak/" + id
     }));
     assert.ok(getAsset(leakDb, id));
     assert.equal(closeDatabase(leakDb), true);
@@ -476,9 +481,9 @@ try {
   await check("附加 operation_events 与 cleanup_jobs 基础链路", async () => {
     const opId = uuid(), assetId = uuid(), jobId = uuid();
     withTransaction(db, (tx) => {
-      insertOperation(tx, { operationId: opId, ownerId: "o", operationType: "release", status: "requested" });
+      insertOperation(tx, { operationId: opId, ownerId: TEST_OWNER, operationType: "release", status: "requested" });
       appendOperationEvent(tx, { operationId: opId, toStatus: "requested", event: "created" });
-      insertAsset(tx, { assetId, ownerId: "o", role: "product", storageKey: "cleanup/" + assetId, state: "delete_pending" });
+      insertAsset(tx, { assetId, ownerId: TEST_OWNER, role: "product", storageKey: "cleanup/" + assetId, state: "delete_pending" });
       insertCleanupJob(tx, { jobId, assetId, operationId: opId, storageKey: "cleanup/" + assetId });
     });
     assert.equal(listOperationEvents(db, opId).length, 1);

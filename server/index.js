@@ -3,6 +3,9 @@ import path from "node:path";
 import { rootDir } from "./core/app-paths.js";
 import { PORT } from "./core/runtime-config.js";
 import { attachFrontend, listenOnPort } from "./app.js";
+// SERVER-TX-R1B：本地安装身份在服务开放前初始化；同一 dataDir 的多进程复用同一身份。
+// 初始化失败必须明确挡住启动（不监听端口），且绝不生成第二份身份。
+import { initializeInstallationIdentityCached } from "./core/identity/installation-identity.js";
 // P1-6：换装任务启动恢复（零依赖叶子，只依赖 app-paths + task-store/state-machine）。
 // 契约：runAiTryonStartupRecovery 永不抛出，恢复失败绝不能挡住服务启动。
 import { runAiTryonStartupRecovery } from "./ai-tryon/recovery.js";
@@ -22,6 +25,8 @@ if (!process.env.NODE_ENV) {
 }
 
 attachFrontend().then(async () => {
+  // SERVER-TX-R1B：身份初始化在 listenOnPort 之前；失败由下方 catch 明确报错并阻止启动。
+  await initializeInstallationIdentityCached();
   // 非终态换装任务收敛（绝不自动重新生图，只按既有证据落到终态）。
   await runAiTryonStartupRecovery();
   listenOnPort(PORT);

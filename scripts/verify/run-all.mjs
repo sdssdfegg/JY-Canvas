@@ -132,6 +132,8 @@ const ORDER = [
   // SERVER-TX-IMPLEMENT-R1A：服务端资产事务基础设施 A–P 16 项（node:sqlite，
   // 独立临时 DB，不触碰用户 data 目录）。纯进程内、无需起服务，ORDER/FAST_ORDER 双登记。
   "server-tx-db-check",
+  // SERVER-TX-R1B：本地安装身份基础设施专项（真 Worker 并发初始化 + ownerId 校验）。
+  "server-tx-r1b-identity-check",
   // auth-key-parity：前后端 KEY 清洗规则逐用例一致（登记表第 13 行"后续可抽共享测试用例"）。
   // runtime-config-baseline：守住 server/core/runtime-config.js 的默认值
   // （超时 / 并发 / 缓存策略都是历史实测调校出来的，改了不报错、只改出图行为，
@@ -361,6 +363,7 @@ const FAST_ORDER = [
   "detail-count-sync-check",
   "detail-screen-image-policy-check",
   "server-tx-db-check",
+  "server-tx-r1b-identity-check",
   "runtime-config-baseline-check",
   "auth-key-parity-check",
   "state-singleton-check",
@@ -505,6 +508,8 @@ const TOOLS = [
   // 放进 TOOLS 让 discoverRunnable→orderScripts 排除它（run-all-check 的
   // 「顺序表覆盖所有磁盘脚本」断言已允许 TOOLS 成员不进 ORDER）。
   "server-tx-concurrent-worker",
+  // SERVER-TX-R1B：安装身份并发初始化 Worker 辅助模块，同上理由不独立执行。
+  "server-tx-r1b-identity-worker",
   // V11-RF-055 交付物：前端「块级克隆」advisory 档（只报不记账，恒以 0 退出）。
   // 放在 TOOLS 而不是 ORDER，理由与上面一致：它**不做断言**（不参与 ok、不写进
   // duplicateCount、不进基线、不影响 lint 棘轮），进断言顺序表只会让每次 run-all

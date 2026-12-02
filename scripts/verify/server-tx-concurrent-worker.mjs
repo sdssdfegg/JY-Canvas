@@ -5,6 +5,8 @@
 import { parentPort, workerData } from "node:worker_threads";
 
 const { dbPath, scenario, opId, ids, key } = workerData || {};
+// SERVER-TX-R1B：repository 强制合法 ownerId。
+const TEST_OWNER = "local:33333333-3333-4333-8333-333333333333";
 
 try {
   const { openDatabase, closeDatabase, withTransaction } = await import("../../server/core/tx-db/database.js");
@@ -42,7 +44,7 @@ try {
       // 每个 worker 写自己那批不同 assetId 的记录。
       for (const id of ids) {
         withRetry(() => withTransaction(db, (tx) => insertAsset(tx, {
-          assetId: id, ownerId: "concurrent-owner", role: "product",
+          assetId: id, ownerId: TEST_OWNER, role: "product",
           storageKey: "concurrent/" + id
         })));
         result.wrote.push(id);
@@ -51,7 +53,7 @@ try {
       // 两个 worker 用相同 owner+type+key 竞争：数据库部分唯一索引只允许一个成功。
       try {
         withRetry(() => withTransaction(db, (tx) => insertOperation(tx, {
-          operationId: opId, ownerId: "race-owner", operationType: "upload",
+          operationId: opId, ownerId: TEST_OWNER, operationType: "upload",
           status: "received", idempotencyKey: key
         })));
         result.wrote.push(opId);
@@ -66,7 +68,7 @@ try {
       } catch { /* 预期失败 */ }
       for (const id of ids) {
         withRetry(() => withTransaction(db, (tx) => insertAsset(tx, {
-          assetId: id, ownerId: "after-failure-owner", role: "product",
+          assetId: id, ownerId: TEST_OWNER, role: "product",
           storageKey: "after-failure/" + id
         })));
         result.wrote.push(id);
