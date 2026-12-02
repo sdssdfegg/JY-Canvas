@@ -25,7 +25,8 @@ import { SCHEMA_VERSION, TABLE_NAMES } from "../tx-db/schema.js";
 import {
   BACKUP_SCHEMA_VERSION, DEFAULT_DAILY_KEEP, DEFAULT_WEEKLY_KEEP,
   MANIFEST_FILENAME, DATABASE_SUBDIR, DATA_SUBDIR, KINDS,
-  resolveBackupRoot, generateBackupId, applyRetention, assertSafeRelativePath
+  resolveBackupRoot, generateBackupId, applyRetention, assertSafeRelativePath,
+  assertNoSymlinksInPath, assertNoSymlinksAbsolute
 } from "./backup-config.js";
 import { acquireBackupLock } from "./backup-lock.js";
 
@@ -114,6 +115,17 @@ export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
     schemaValid: false,
     filesComplete: false
   };
+  // 符号链接安全（最后一轮）：在读任何文件之前，先确认 backupDir 本身、
+  // backupDir 到根的路径、以及 manifest.json 本身都不是符号链接，
+  // 否则 readFile 会跟随链接读到备份目录之外的文件。
+  try {
+    await assertNoSymlinksAbsolute(path.dirname(backupDir), backupDir, "backupDir");
+    await assertNoSymlinksInPath(backupDir, MANIFEST_FILENAME, "manifest.json");
+  } catch (error) {
+    errors.push("symlink: " + error.message);
+    return { ok: false, checks, errors };
+  }
+
   let manifest;
   try {
     manifest = JSON.parse(await readFile(path.join(backupDir, MANIFEST_FILENAME), "utf8"));
@@ -141,6 +153,12 @@ export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
     } catch (error) {
       filesOk = false; errors.push("unsafe path: " + error.message); continue;
     }
+    // 符号链接：逐组件检查（中间目录 + 最终文件），任一为链接即拒绝。
+    try {
+      await assertNoSymlinksInPath(backupDir, entry.path, "entry.path");
+    } catch (error) {
+      filesOk = false; errors.push("symlink: " + error.message); continue;
+    }
     try {
       const st = await stat(abs);
       if (st.size !== entry.size) { filesOk = false; errors.push("size mismatch: " + entry.path); continue; }
@@ -166,6 +184,8 @@ export async function verifyBackupDir(backupDir, { expectedKind } = {}) {
       throw new Error("BACKUP_UNSAFE_PATH: manifest.database must be inside " + DATABASE_SUBDIR);
     }
     dbFile = assertSafeRelativePath(dbRel, backupDir, "manifest.database(resolved)");
+    // 数据库文件及其目录组件（database/）同样禁止符号链接。
+    await assertNoSymlinksInPath(backupDir, dbRel, "manifest.database");
   } catch (error) {
     errors.push("unsafe database path: " + error.message);
     return { ok: false, checks, errors, manifest };

@@ -8,6 +8,7 @@
 // 防止误指向原始数据目录 / 危险目录。
 
 import path from "node:path";
+import { lstat } from "node:fs/promises";
 import { rootDir, dataDir } from "../app-paths.js";
 
 export const BACKUP_SCHEMA_VERSION = 1;
@@ -92,6 +93,63 @@ export function assertSafeRelativePath(relative, baseDir, label = "path") {
     throw new Error(`BACKUP_UNSAFE_PATH: ${label} escapes base: ${relative}`);
   }
   return resolved;
+}
+
+// ============ 符号链接安全（最后一轮补强）============
+// 词法路径合法 ≠ 文件系统目标安全。逐组件用 lstat 检查从 root 到 target
+// 的每一段（含中间目录与最终文件），任意符号链接（Windows junction 也返回
+// isSymbolicLink）立即拒绝。ENOENT 交由调用方的 stat/readFile 处理。
+//
+// root 参数必须是已经词法校验过的基准目录。relative 必须是安全相对路径
+// （先经 assertSafeRelativePath），不接受 .. / 绝对路径。
+export async function assertNoSymlinksInPath(root, relative, label = "path") {
+  const segments = String(relative).replace(/\\/g, "/").split("/").filter((s) => s && s !== ".");
+  let current = path.resolve(root);
+  for (const seg of segments) {
+    current = path.join(current, seg);
+    let st;
+    try {
+      st = await safeLstat(current); // 不跟随符号链接（测试可注入判定）
+    } catch (error) {
+      if (error?.code === "ENOENT") return; // 目标不存在，交给后续校验
+      throw error;
+    }
+    if (st.isSymbolicLink()) {
+      throw new Error(`BACKUP_SYMLINK_FORBIDDEN: ${label} component is symlink: ${relative}`);
+    }
+  }
+}
+
+// 检查一个绝对目录路径（如 backupDir）从 root 到自身的每一个组件是否含符号链接。
+export async function assertNoSymlinksAbsolute(root, absolutePath, label = "path") {
+  const rel = path.relative(path.resolve(root), path.resolve(absolutePath));
+  if (rel === "" ) {
+    // 目标就是 root：检查 root 本身
+    let st;
+    try { st = await safeLstat(path.resolve(root)); } catch (e) { if (e?.code === "ENOENT") return; throw e; }
+    if (st.isSymbolicLink()) throw new Error(`BACKUP_SYMLINK_FORBIDDEN: ${label} root is symlink`);
+    return;
+  }
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`BACKUP_UNSAFE_PATH: ${label} outside root: ${absolutePath}`);
+  }
+  await assertNoSymlinksInPath(root, rel, label);
+}
+
+// 测试专用：注入一个 lstat 判定函数以在无法创建真实符号链接的平台
+// （如无开发者模式的 Windows）验证检测逻辑。仅测试环境生效，生产无此变量。
+const SYMLINK_TEST_ENABLED = process.env.JINGYIN_R1C_SYMLINK_TEST === "1";
+let symlinkTestOverride = null;
+export function _r1cSetSymlinkTestOverride(fn) {
+  if (!SYMLINK_TEST_ENABLED) throw new Error("R1C_SYMLINK_TEST_DISABLED");
+  symlinkTestOverride = typeof fn === "function" ? fn : null;
+}
+async function safeLstat(target) {
+  if (SYMLINK_TEST_ENABLED && typeof symlinkTestOverride === "function") {
+    const override = await symlinkTestOverride(target);
+    if (override) return override; // { isSymbolicLink: () => true/false }
+  }
+  return lstat(target);
 }
 
 // 生成备份 id：时间戳 + 随机后缀，保证多任务并发不重名。

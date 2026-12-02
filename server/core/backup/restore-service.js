@@ -18,7 +18,8 @@ import path from "node:path";
 import { openDatabase, closeDatabase, checkIntegrity, describeDatabase } from "../tx-db/database.js";
 import { SCHEMA_VERSION } from "../tx-db/schema.js";
 import {
-  MANIFEST_FILENAME, resolveBackupRoot, KINDS
+  MANIFEST_FILENAME, resolveBackupRoot, KINDS, assertSafeRelativePath, DATABASE_SUBDIR,
+  assertNoSymlinksInPath, assertNoSymlinksAbsolute
 } from "./backup-config.js";
 import { acquireBackupLock } from "./backup-lock.js";
 import { verifyBackupDir, sha256File } from "./backup-service.js";
@@ -66,10 +67,29 @@ export async function restoreBackup({
 
   try {
     // 1) 备份目录校验（在动现有数据之前）。
+    // 符号链接：从 backupRoot 到 backupDir 的 kind/id 组件不得为链接，
+    // 防止解析越出 backupRoot（额外审查项）。
+    await assertNoSymlinksAbsolute(backupRoot, backupDir, "backupDir-from-root");
     const verification = await verifyBackupDir(backupDir);
     if (!verification.ok) throw new Error("RESTORE_BACKUP_INVALID: " + verification.errors.join("; "));
     stages.backupVerified = true;
     const manifest = verification.manifest;
+
+    // 1b) 纵深防御（P0-2）：在改动现有 dataDir 之前，显式校验 manifest 中每一条路径。
+    // 即使 verifyBackupDir 已校验，恢复路径仍需独立确认，确保任何越界清单在动数据前被拒绝。
+    for (const entry of manifest.files || []) {
+      assertSafeRelativePath(entry?.path, backupDir, "entry.path");
+      // 符号链接：备份源路径的每个组件（含中间目录与文件）必须非链接。
+      await assertNoSymlinksInPath(backupDir, entry.path, "entry.path");
+      if (entry?.kind === "database") {
+        // 数据库文件固定：只能是 DATABASE_SUBDIR 下的安全 basename。
+        assertSafeRelativePath(path.join(DATABASE_SUBDIR, path.basename(String(entry.path))), backupDir, "database entry.path");
+      } else if (entry?.dataRelative != null) {
+        assertSafeRelativePath(entry.dataRelative, stagingDir, "entry.dataRelative");
+      } else {
+        throw new Error("BACKUP_UNSAFE_PATH: data entry missing dataRelative");
+      }
+    }
 
     // 2) 保护现有 dataDir：原子改名到回滚点。
     if (await exists(dataDir)) {
@@ -83,12 +103,16 @@ export async function restoreBackup({
 
     let copied = 0;
     for (const entry of manifest.files) {
-      const src = path.join(backupDir, entry.path);
-      // 用明确的 dataRelative（若存在），否则回退到相对 data 计算（兼容旧清单）。
+      const src = assertSafeRelativePath(entry.path, backupDir, "entry.path");
+      // copyFile 前再次检查符号链接（缩小「检查→复制」之间的 TOCTOU 窗口；
+      // 纯 fs API 无法完全消除，见交付报告风险说明）。
+      await assertNoSymlinksInPath(backupDir, entry.path, "entry.path(copy)");
+      // database 固定落在 staging 根下的安全 basename；data 只用已校验的 dataRelative，
+      // 不再从 entry.path 派生（避免任何派生路径越界）。
       const relativeInData = entry.kind === "database"
-        ? path.basename(entry.path)
-        : (entry.dataRelative || path.relative("data", entry.path));
-      const dst = path.join(stagingDir, relativeInData);
+        ? path.basename(String(entry.path))
+        : entry.dataRelative;
+      const dst = assertSafeRelativePath(relativeInData, stagingDir, "restore destination");
       await mkdir(path.dirname(dst), { recursive: true });
       await copyFile(src, dst);
       const st = await stat(dst);
