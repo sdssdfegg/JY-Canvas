@@ -8,7 +8,7 @@
 // 所有表都带 owner_id 概念但 R1A 不引入鉴权中间件（见 R0 R-02 未决项）；
 // owner_id 作为普通 TEXT 列存在，默认 installation-local，供后续阶段接入。
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 // 迁移以「版本 -> 语句数组」表达，按顺序执行；每个版本在单个事务内完成，
 // 重复执行天然安全（先检查 schema_migrations 是否已有该版本）。
@@ -169,6 +169,34 @@ export const MIGRATIONS = Object.freeze([
       `CREATE INDEX IF NOT EXISTS idx_operations_status_lease ON operations(status, lease_until)`,
       `CREATE INDEX IF NOT EXISTS idx_operations_owner_type ON operations(owner_id, operation_type, created_at)`
     ])
+  }),
+  Object.freeze({
+    version: 3,
+    description: "TX-1: JSON->SQLite migration ledger + detail-assets name index",
+    // json_migrations：每个业务域的迁移状态/校验摘要。主键=domain，保证同一域只有一行，
+    // 迁移幂等由 (domain, source_sha256, status) 驱动；跨进程互斥由 SQLite 写事务保证。
+    // 不删除、不覆盖原 JSON；状态机 pending/migrating/verifying/completed/failed。
+    statements: Object.freeze([
+      `CREATE TABLE IF NOT EXISTS json_migrations (
+        domain          TEXT    PRIMARY KEY,
+        status          TEXT    NOT NULL,
+        source_path     TEXT    NOT NULL DEFAULT '',
+        source_sha256   TEXT    NOT NULL DEFAULT '',
+        source_bytes    INTEGER NOT NULL DEFAULT 0,
+        record_count    INTEGER NOT NULL DEFAULT 0,
+        ref_count       INTEGER NOT NULL DEFAULT 0,
+        checksum_json   TEXT    NOT NULL DEFAULT '',
+        last_error      TEXT    NOT NULL DEFAULT '',
+        attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        started_at      INTEGER,
+        completed_at    INTEGER,
+        updated_at      INTEGER NOT NULL
+      )`
+      // 注意：不在此处创建依赖 assets 表的索引。R1A G3 会用「残缺 v1 库」
+      // （只有 operations/operation_events，无 assets）验证 v1→v2 迁移，
+      // 此时 v1 被跳过、assets 不存在，任何依赖 assets 的 DDL 都会让升级失败。
+      // detail-assets 所需索引由 TX-1 迁移程序在确认 assets 存在后惰性创建。
+    ])
   })
 ]);
 
@@ -178,7 +206,8 @@ export const TABLE_NAMES = Object.freeze([
   "operations",
   "operation_events",
   "asset_references",
-  "cleanup_jobs"
+  "cleanup_jobs",
+  "json_migrations"
 ]);
 
 export function getSchemaVersion(db) {

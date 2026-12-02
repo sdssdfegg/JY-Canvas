@@ -6,6 +6,9 @@ import { attachFrontend, listenOnPort } from "./app.js";
 // SERVER-TX-R1B：本地安装身份在服务开放前初始化；同一 dataDir 的多进程复用同一身份。
 // 初始化失败必须明确挡住启动（不监听端口），且绝不生成第二份身份。
 import { initializeInstallationIdentityCached } from "./core/identity/installation-identity.js";
+// SERVER-TX-TX1：detail-assets 历史 JSON → SQLite 迁移。必须在服务开放前完成，
+// 迁移失败明确挡住启动，绝不让用户进入「表面正常、实际数据不完整」状态。
+import { ensureDetailAssetsMigrated } from "./core/detail-assets.js";
 // SERVER-TX-R1C：每日/每周自动备份。失败绝不影响启动（maybeAutoBackup 内部捕获所有错误）。
 import { maybeAutoBackup } from "./core/backup/auto-backup.js";
 // P1-6：换装任务启动恢复（零依赖叶子，只依赖 app-paths + task-store/state-machine）。
@@ -29,6 +32,9 @@ if (!process.env.NODE_ENV) {
 attachFrontend().then(async () => {
   // SERVER-TX-R1B：身份初始化在 listenOnPort 之前；失败由下方 catch 明确报错并阻止启动。
   await initializeInstallationIdentityCached();
+  // SERVER-TX-TX1：历史 JSON → SQLite 迁移在监听端口前完成（幂等；已迁移用户跳过）。
+  // 失败由下方 catch 明确挡住启动，不提供不完整的业务数据。
+  await ensureDetailAssetsMigrated();
   // 非终态换装任务收敛（绝不自动重新生图，只按既有证据落到终态）。
   await runAiTryonStartupRecovery();
   listenOnPort(PORT);

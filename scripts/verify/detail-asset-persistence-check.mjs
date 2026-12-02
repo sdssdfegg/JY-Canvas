@@ -209,9 +209,17 @@ try {
     await releaseDetailAssets([assetId], { scope: "draft" });
   });
 
-  await check("历史生成结果目录与详情素材清理相互隔离", async () => {
+  await check("历史生成结果目录与详情素材存储相互隔离（TX-1：权威存储为 SQLite）", async () => {
     const dataDir = path.join(root, "data");
-    await access(path.join(dataDir, "detail-assets", "index.json"));
+    // TX-1：detail-assets 的权威存储已从 index.json 切到 server-tx.sqlite。
+    await access(path.join(dataDir, "server-tx.sqlite"));
+    const { openDatabase, closeDatabase } = await import("../../server/core/tx-db/database.js");
+    const db = openDatabase({ databasePath: path.join(dataDir, "server-tx.sqlite"), runMigration: false });
+    const state = db.prepare("SELECT status FROM json_migrations WHERE domain='detail-assets'").get();
+    assert.equal(state?.status, "completed", "迁移状态应为 completed");
+    const n = Number(db.prepare("SELECT COUNT(*) AS n FROM assets WHERE storage_key LIKE 'detail-assets/%' AND state='active'").get().n);
+    assert.ok(n >= 1, "通过 API 创建的资产应存在于 SQLite");
+    closeDatabase(db);
     await assert.rejects(() => access(path.join(dataDir, "history-images")));
   });
 

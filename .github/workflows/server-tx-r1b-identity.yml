@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - feat/server-tx-r1b-local-identity
+      - feat/server-tx-1-json-to-sqlite
   workflow_dispatch:
 
 permissions:
@@ -39,6 +40,8 @@ jobs:
         run: node scripts/verify/server-tx-r1c-hardening-check.mjs
       - name: R1C 符号链接安全专项（真实攻击 / 平台受限注入验证）
         run: node scripts/verify/server-tx-r1c-symlink-check.mjs
+      - name: TX-1 JSON→SQLite 迁移专项（A-P 真实迁移/恢复/切换）
+        run: node scripts/verify/server-tx-tx1-migration-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
 
@@ -67,6 +70,8 @@ jobs:
         run: node scripts/verify/server-tx-r1c-hardening-check.mjs
       - name: R1C 符号链接安全专项（真实攻击 / 平台受限注入验证）
         run: node scripts/verify/server-tx-r1c-symlink-check.mjs
+      - name: TX-1 JSON→SQLite 迁移专项（A-P 真实迁移/恢复/切换）
+        run: node scripts/verify/server-tx-tx1-migration-check.mjs
       - name: R1A 回归专项
         run: node scripts/verify/server-tx-db-check.mjs
       - name: npm run check（记录历史失败）
