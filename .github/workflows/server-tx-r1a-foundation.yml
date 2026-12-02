@@ -1,0 +1,70 @@
+name: SERVER-TX-R1A Foundation (Node 24 Ubuntu + Windows)
+
+# SERVER-TX-IMPLEMENT-R1A 专项验证。
+# 目标：在 Node 24 的 Ubuntu 与 Windows Runner 上真实运行 node:sqlite 基础设施测试，
+# 并在 Windows 上验证 release:win 发布产物能加载并使用 node:sqlite。
+# 不创建 PR、不合并、不改 main、不发正式版。
+
+on:
+  push:
+    branches:
+      - feat/server-tx-implement-r1a-foundation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  foundation-ubuntu:
+    name: Node 24 · Ubuntu · foundation tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Runtime info
+        run: |
+          node -v
+          npm -v
+          node -e "import('node:sqlite').then(m=>console.log('node:sqlite loaded:', typeof m.DatabaseSync)).catch(e=>{console.error(e); process.exit(1)})"
+      - run: npm ci
+      - name: R1A专项测试 A-P
+        run: node scripts/verify/server-tx-db-check.mjs
+      - name: 项目现有快速测试（记录结果，不因历史失败中断专项结论）
+        continue-on-error: true
+        run: npm run test:fast
+
+  foundation-windows:
+    name: Node 24 · Windows · foundation + release artifact
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Runtime info
+        shell: pwsh
+        run: |
+          node -v
+          npm -v
+          node -e "import('node:sqlite').then(m=>console.log('node:sqlite loaded:', typeof m.DatabaseSync)).catch(e=>{console.error(e); process.exit(1)})"
+      - run: npm ci
+      - name: R1A专项测试 A-P
+        run: node scripts/verify/server-tx-db-check.mjs
+      - name: npm run check（记录历史失败）
+        continue-on-error: true
+        run: npm run check
+      - name: npm run build
+        run: npm run build
+      - name: npm run build:assets
+        run: npm run build:assets
+      - name: npm run release:win（记录历史失败）
+        continue-on-error: true
+        shell: pwsh
+        run: npm run release:win
+      - name: 发布产物数据库运行验证（SEA + node:sqlite）
+        shell: pwsh
+        run: node scripts/verify/server-tx-release-smoke.mjs

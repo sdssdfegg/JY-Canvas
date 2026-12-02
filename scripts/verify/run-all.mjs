@@ -129,6 +129,9 @@ const ORDER = [
   // D1-B：详情素材服务端持久化、资产引用保护、路径安全与前端引用契约（HTTP 集成测试，无真实模型）。
   "detail-asset-persistence-check",
   "detail-screen-reference-check",
+  // SERVER-TX-IMPLEMENT-R1A：服务端资产事务基础设施 A–P 16 项（node:sqlite，
+  // 独立临时 DB，不触碰用户 data 目录）。纯进程内、无需起服务，ORDER/FAST_ORDER 双登记。
+  "server-tx-db-check",
   // auth-key-parity：前后端 KEY 清洗规则逐用例一致（登记表第 13 行"后续可抽共享测试用例"）。
   // runtime-config-baseline：守住 server/core/runtime-config.js 的默认值
   // （超时 / 并发 / 缓存策略都是历史实测调校出来的，改了不报错、只改出图行为，
@@ -357,6 +360,7 @@ const FAST_ORDER = [
   "detail-screen-id-check",
   "detail-count-sync-check",
   "detail-screen-image-policy-check",
+  "server-tx-db-check",
   "runtime-config-baseline-check",
   "auth-key-parity-check",
   "state-singleton-check",
