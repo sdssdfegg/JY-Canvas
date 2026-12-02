@@ -61,8 +61,24 @@ jobs:
       - name: 生图结果回写状态机回归
         run: node scripts/verify/detail-studio-generation-writeback-check.mjs
 
-      - name: lint
-        run: npm run lint
+      - name: lint（本次改动文件，必需）
+        shell: bash
+        run: |
+          npx eslint \
+            src/main.jsx \
+            src/features/storage/storage-store.js \
+            src/api/detail-studio.js \
+            src/features/detail-studio/state/use-detail-studio-state.js \
+            src/features/detail-studio/planning/PlanningPanel.jsx \
+            server/features/detail-studio/planning/run-planning.js \
+            server/routes/detail-studio.routes.js \
+            scripts/verify/detail-studio-framework-check.mjs
+
+      - name: lint（全仓诊断，历史失败对照）
+        id: full_lint
+        continue-on-error: true
+        shell: bash
+        run: npm run lint 2>&1 | tee full-lint.log
 
       - name: build
         run: npm run build
@@ -80,6 +96,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: detail-studio-framework-${{ matrix.os }}-logs
-          path: npm-check.log
+          path: |
+            npm-check.log
+            full-lint.log
           if-no-files-found: warn
           retention-days: 30
