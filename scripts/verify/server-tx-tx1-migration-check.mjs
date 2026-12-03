@@ -73,7 +73,7 @@ const MIGRATE_SCRIPT = `
   const assets = db.prepare("SELECT asset_id, role, storage_key FROM assets ORDER BY asset_id").all();
   const refs = db.prepare("SELECT reference_id, asset_id, reference_type, group_id, screen_id, state FROM asset_references ORDER BY reference_id").all();
   closeDatabase(db);
-  console.log("RESULT_JSON=" + JSON.stringify({ status: r.status, ok: r.ok, stage: r.stage, error: r.error, integrity: r.integrity, state, assets, refs }));
+  console.log("RESULT_JSON=" + JSON.stringify({ status: r.status, ok: r.ok, stage: r.stage, error: r.error, backupDir: r.backupDir, integrity: r.integrity, state, assets, refs }));
 `;
 
 try {
@@ -84,6 +84,7 @@ try {
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(res.status, "migrated");
     assert.equal(res.integrity.recordCountAfter, 0);
+    assert.equal(res.backupDir, null, "全新安装无旧数据必须跳过备份（避免新建库文件锁导致 rename EPERM）");
     assert.equal(await readFile(ctx.indexFile, "utf8").catch(() => null), null, "不得凭空创建旧 JSON");
   });
 
@@ -95,6 +96,7 @@ try {
     const before = await readFile(ctx.indexFile, "utf8");
     const res = await runChild(ctx.releaseRoot, MIGRATE_SCRIPT);
     assert.equal(res.ok, true, JSON.stringify(res));
+    assert.ok(res.backupDir, "有旧数据必须先备份（迁移前保护红线不变）");
     assert.equal(res.integrity.recordCountBefore, 2);
     assert.equal(res.integrity.recordCountAfter, 2);
     assert.equal(res.integrity.refCountBefore, 2);

@@ -196,7 +196,22 @@ export async function migrateDetailAssetsToSqlite({
     claimToken = claim.claimToken;
 
     stage = "backup";
-    const backup = await createBackup({ dataDir, backupRoot, databasePath, kind: "manual" });
+    // 全新安装（无旧 JSON）时没有任何原始数据需要保护，跳过备份：
+    // 既避免无意义备份，也绕开 Windows 上新建库文件被占用导致的 rename EPERM。
+    // 有旧数据时必须备份（迁移前保护红线不变），且先关闭本进程 db 连接——
+    // R1C createBackup 会对含本数据库文件的目录做原子 rename，Windows 不允许
+    // 持有连接时 rename。认领状态已在上方事务落库，关闭不影响跨进程互斥。
+    let backup = null;
+    if (!legacy.absent) {
+      closeDatabase(db);
+      db = null;
+      try {
+        backup = await createBackup({ dataDir, backupRoot, databasePath, kind: "manual" });
+      } finally {
+        // 备份失败也必须重开连接，保证 catch 能记录 failed 状态。
+        db = openDatabase({ databasePath });
+      }
+    }
 
     stage = "write-sqlite";
     withTransaction(db, (tx) => {
@@ -242,7 +257,7 @@ export async function migrateDetailAssetsToSqlite({
 
     closeDatabase(db);
     db = null;
-    return { ok: true, status: "migrated", integrity, backupDir: backup.backupDir, stage: "done" };
+    return { ok: true, status: "migrated", integrity, backupDir: backup ? backup.backupDir : null, stage: "done" };
   } catch (error) {
     // 失败：记录 failed 状态；原 JSON 完全不动；可重试。
     if (db) {

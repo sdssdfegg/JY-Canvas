@@ -30,6 +30,24 @@ import {
 } from "./backup-config.js";
 import { acquireBackupLock } from "./backup-lock.js";
 
+// Windows 上原子发布 rename 常遇到杀软/Defender 对刚写入文件的瞬时扫描锁
+// （EPERM/EBUSY/EACCES）。沿用 history-store.js 的 renameWithRetry 退避模式，
+// 只重试可恢复的错误码，不掩盖真实失败。
+const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_RETRY_DELAYS_MS = [100, 200, 400, 800, 1600, 3200];
+
+async function renameWithRetry(from, to) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      if (!RENAME_RETRY_CODES.has(error?.code) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
 // 备份时排除的文件：数据库主文件/WAL/SHM（由 serialize 统一处理）、
 // 备份任务锁、以及进行中的临时片段。其余 dataDir 内容（含所有素材目录与 JSON 索引）全量纳入。
 function isExcludedFromData(relativePath, dbFileName) {
@@ -336,7 +354,7 @@ export async function createBackup({
     // 6) 原子发布：临时目录 rename 到正式备份目录。
     const finalDir = path.join(backupRoot, kind, backupId);
     await mkdir(path.dirname(finalDir), { recursive: true });
-    await rename(tempDir, finalDir);
+    await renameWithRetry(tempDir, finalDir);
 
     // 7) 应用保留策略（清理失败不影响本次有效备份）。
     const retentionErrors = [];
