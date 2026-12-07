@@ -20,6 +20,13 @@ async function check(group, name, fn) {
   }
 }
 
+async function closeServer(server) {
+  return new Promise(resolve => {
+    server.close(() => resolve());
+    server.closeAllConnections?.();
+  });
+}
+
 async function reservePort() {
   const server = createNetServer();
   await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
@@ -47,7 +54,7 @@ async function boot({ vault = createMockVault(), ttl = 300000, logger = () => {}
   const port = await reservePort();
   prototype.server.listen(port, "127.0.0.1");
   await new Promise((resolve, reject) => prototype.server.once("listening", resolve).once("error", reject));
-  return { ...prototype, port, close: () => new Promise(resolve => prototype.server.close(resolve)) };
+  return { ...prototype, port, close: () => closeServer(prototype.server) };
 }
 
 async function unlock(app) {
@@ -241,7 +248,7 @@ async function main() {
       const p = await reservePort();
       const result = await listenWithFallback(() => createMockHttpServer(), p, 0);
       assert.equal(result.address.address, "127.0.0.1");
-      await new Promise(resolve => result.server.close(resolve));
+      await closeServer(result.server);
     });
     await check("动态端口", "端口占用后递增 fallback", async () => {
       const p = await reservePort();
@@ -251,7 +258,7 @@ async function main() {
         const result = await listenWithFallback(() => createMockHttpServer(), p, 2);
         assert.equal(result.port, p + 1);
         await new Promise(resolve => result.server.close(resolve));
-      } finally { await new Promise(resolve => blocker.close(resolve)); }
+      } finally { await closeServer(blocker); }
     });
     await check("动态端口", "fallback 端口重新绑定精确 Host/Origin", async () => {
       const p = await reservePort();
