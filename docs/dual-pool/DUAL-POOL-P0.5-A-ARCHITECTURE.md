@@ -98,7 +98,13 @@ CapabilityEvidence 记录 capabilityId、supported(true/false/unknown)、evidenc
 
 CRH QuotaPool 仅表示 customer owner 下由客户供应商账号提供或观察到的额度池，至少包括 quotaPoolId、resourceOwner（固定 customer）、providerId、accountId、poolKind(account/model/endpoint/subscription/task/unknown)、sharingScope(private/shared/unknown)、unit、limit/used/remaining/resetAt、state(free/paid/unknown/unavailable/exhausted)、observedAt、evidenceRef。账号可有多个池；共享池使用同一 ID，不能把观测值相加。画板额度不进入此结构。
 
-CRH Task 创建时冻结 owner/provider/account/resource/model/version/quotaPool。状态建议 draft → awaiting_user_confirmation → queued → running → succeeded/failed/cancelled/needs_confirm/unknown_terminal。上游请求已发出但响应不确定时进入 needs_confirm，先查询供应商状态；无查询能力则人工确认后才能发起新 attempt。
+CRH Task 创建时冻结 owner/provider/account/resource/model/version/quotaPool，且 CRH Task 只属于 customer owner。其状态建议 draft → awaiting_user_confirmation → queued → running → succeeded/failed/cancelled/needs_confirm/unknown_terminal。
+
+- awaiting_user_confirmation 仅表示该 customer 资源任务自身尚需用户完成授权或确认（例如客户账号授权、客户资源使用授权或该 customer 任务自身的必要确认）；它不是画板收费确认状态。
+- canvas 收费确认不属于 CRH Task，不得映射为、触发或复用 CRH 的 awaiting_user_confirmation 或其他任务状态。
+- canvas 收费确认记录、确认状态、收费 attempt 与计费账本全部由现有画板收费系统管理；CRH 不保存、不签发、不消费、不读取、不核验任何 canvas 收费确认记录，也不管理其 attempt 或账本。
+- customer 与 canvas 的任务状态机、确认状态、attempt 和账本相互独立，不得混用、映射或跨 owner 复用。canvas 任务及其收费状态继续由现有画板系统管理，不属于 CRH Task。
+- customer 上游请求已发出但响应不确定时，CRH customer Task 进入 needs_confirm，先查询对应客户供应商任务状态；无查询能力则须按 customer 任务规则人工确认后才能发起新 attempt。此规则不适用于 canvas 收费确认/attempt。
 
 ## 7. 供应商适配边界
 
