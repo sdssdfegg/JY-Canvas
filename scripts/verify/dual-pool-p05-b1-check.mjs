@@ -46,7 +46,7 @@ async function request(port, path, {
   if (csrf) headers["x-csrf-token"] = csrf;
   if (body !== undefined) headers["content-type"] = "application/json";
   const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-    method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual"
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(3000)
   });
   return { response, text: await response.text() };
 }
@@ -259,7 +259,7 @@ async function main() {
       try {
         const result = await listenWithFallback(() => createMockHttpServer(), p, 2);
         assert.equal(result.port, p + 1);
-        await new Promise(resolve => result.server.close(resolve));
+        await closeServer(result.server);
       } finally { await closeServer(blocker); }
     });
     await check("动态端口", "fallback 端口重新绑定精确 Host/Origin", async () => {
@@ -273,7 +273,7 @@ async function main() {
         const bad = await request(result.port, "/probe", { host: `127.0.0.1:${p}`, origin: `http://127.0.0.1:${p}` });
         assert.equal(bad.response.status, 403);
         await new Promise(resolve => result.server.close(resolve));
-      } finally { await new Promise(resolve => blocker.close(resolve)); }
+      } finally { await closeServer(blocker); }
     });
 
     // A separate minimal probe server exercises the exact same listener helper.
