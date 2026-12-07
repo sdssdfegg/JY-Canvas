@@ -41,14 +41,28 @@ async function request(port, path, {
   method = "GET", host = `127.0.0.1:${port}`, origin = `http://127.0.0.1:${port}`,
   fetchSite = "same-origin", cookie = "", csrf = "", body
 } = {}) {
-  const headers = { host, origin, "sec-fetch-site": fetchSite, "sec-fetch-mode": "cors", connection: "close" };
-  if (cookie) headers.cookie = cookie;
-  if (csrf) headers["x-csrf-token"] = csrf;
-  if (body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-    method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(3000)
+  return new Promise((resolve, reject) => {
+    const headers = { host, origin, "sec-fetch-site": fetchSite, "sec-fetch-mode": "cors", connection: "close" };
+    if (cookie) headers.cookie = cookie;
+    if (csrf) headers["x-csrf-token"] = csrf;
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const req = httpRequest({ hostname: "127.0.0.1", port, path, method, headers }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", chunk => { text += chunk; });
+      res.on("end", () => resolve({
+        response: {
+          status: res.statusCode,
+          headers: { get: name => res.headers[String(name).toLowerCase()] || null }
+        },
+        text
+      }));
+    });
+    req.setTimeout(3000, () => req.destroy(new Error("HTTP_REQUEST_TIMEOUT")));
+    req.on("error", reject);
+    if (body !== undefined) req.write(JSON.stringify(body));
+    req.end();
   });
-  return { response, text: await response.text() };
 }
 
 async function boot({ vault = createMockVault(), ttl = 300000, logger = () => {} } = {}) {
@@ -320,7 +334,7 @@ async function main() {
   if (failed) process.exitCode = 1;
 }
 
-import { createServer as HttpServer } from "node:http";
+import { createServer as HttpServer, request as httpRequest } from "node:http";
 main().catch(error => {
   process.stderr.write(`B1_VERIFY_FATAL: ${error?.message || "unknown"}\n`);
   process.exitCode = 1;
