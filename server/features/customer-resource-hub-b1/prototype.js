@@ -193,9 +193,15 @@ export function createB1Prototype({ vault, now = () => Date.now(), logger = () =
         sendJson(res, 403, { error: "CSRF_REJECTED" });
         return;
       }
+      // Consume the CSRF nonce on every authenticated Vault operation. A
+      // replay of the previous nonce is rejected even while the session lives.
+      const nextCsrfToken = randomToken();
+      session.csrfToken = nextCsrfToken;
+      const csrfPayload = { csrfToken: nextCsrfToken };
+
       if (!(await ensureVault())) {
         safeLog("vault_unavailable", "VAULT_UNAVAILABLE");
-        sendJson(res, 503, { error: "VAULT_UNAVAILABLE" });
+        sendJson(res, 503, { error: "VAULT_UNAVAILABLE", ...csrfPayload });
         return;
       }
 
@@ -203,26 +209,26 @@ export function createB1Prototype({ vault, now = () => Date.now(), logger = () =
       try {
         if (action === "save") {
           await vault.save(body.ref, body.value);
-          sendJson(res, 200, { saved: true });
+          sendJson(res, 200, { saved: true, ...csrfPayload });
           return;
         }
         if (action === "read") {
           await vault.read(body.ref);
           // Secret material is intentionally never returned to the browser.
-          sendJson(res, 200, { available: true });
+          sendJson(res, 200, { available: true, ...csrfPayload });
           return;
         }
         if (action === "delete") {
           const result = await vault.delete(body.ref);
-          sendJson(res, 200, result);
+          sendJson(res, 200, { ...result, ...csrfPayload });
           return;
         }
-        sendJson(res, 404, { error: "NOT_FOUND" });
+        sendJson(res, 404, { error: "NOT_FOUND", ...csrfPayload });
       } catch (error) {
         const code = typeof error?.code === "string" && /^VAULT_[A-Z_]+$/.test(error.code)
           ? error.code : "VAULT_OPERATION_FAILED";
         safeLog("vault_operation_failed", code);
-        sendJson(res, 503, { error: code });
+        sendJson(res, 503, { error: code, ...csrfPayload });
       }
       return;
     }
