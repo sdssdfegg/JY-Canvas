@@ -189,19 +189,27 @@ async function main() {
       const r = await request(app.port, "/__b1__/vault/save", { method: "POST", cookie: other.cookie, csrf: session.csrf, body: { ref: "mock-vault:alpha", value: sentinel } });
       assert.equal(r.response.status, 403);
     });
-    await check("Vault", "Mock Vault 仅接受虚构凭据并保存", async () => {
-      const r = await request(app.port, "/__b1__/vault/save", { method: "POST", cookie: session.cookie, csrf: session.csrf, body: { ref: "mock-vault:alpha", value: sentinel } });
+    await check("Vault", "Mock Vault 保存虚构凭据并轮换一次性 CSRF nonce", async () => {
+      const previousCsrf = session.csrf;
+      const r = await request(app.port, "/__b1__/vault/save", { method: "POST", cookie: session.cookie, csrf: previousCsrf, body: { ref: "mock-vault:alpha", value: sentinel } });
       assert.equal(r.response.status, 200);
+      const nextCsrf = JSON.parse(r.text).csrfToken;
+      assert.ok(nextCsrf && nextCsrf !== previousCsrf);
+      const replay = await request(app.port, "/__b1__/vault/save", { method: "POST", cookie: session.cookie, csrf: previousCsrf, body: { ref: "mock-vault:alpha", value: sentinel } });
+      assert.equal(replay.response.status, 403);
+      session.csrf = nextCsrf;
     });
     await check("Vault", "Vault 读取不向浏览器返回 Token 原文", async () => {
       const r = await request(app.port, "/__b1__/vault/read", { method: "POST", cookie: session.cookie, csrf: session.csrf, body: { ref: "mock-vault:alpha" } });
       assert.equal(r.response.status, 200);
       assert.equal(r.text.includes(sentinel), false);
+      session.csrf = JSON.parse(r.text).csrfToken;
     });
     await check("Vault", "删除操作成功", async () => {
       const r = await request(app.port, "/__b1__/vault/delete", { method: "POST", cookie: session.cookie, csrf: session.csrf, body: { ref: "mock-vault:alpha" } });
       assert.equal(r.response.status, 200);
       assert.equal(JSON.parse(r.text).deleted, true);
+      session.csrf = JSON.parse(r.text).csrfToken;
     });
     await check("Vault", "真实格式凭据拒绝写入", async () => {
       const r = await request(app.port, "/__b1__/vault/save", { method: "POST", cookie: session.cookie, csrf: session.csrf, body: { ref: "mock-vault:real", value: "sk-real-looking-not-allowed" } });
