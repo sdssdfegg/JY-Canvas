@@ -42,18 +42,22 @@ async function request(port, path, {
   fetchSite = "same-origin", cookie = "", csrf = "", body
 } = {}) {
   return new Promise((resolve, reject) => {
-    const headers = { host, origin, "sec-fetch-site": fetchSite, "sec-fetch-mode": "cors", connection: "close" };
+    const headers = { origin, "sec-fetch-site": fetchSite, "sec-fetch-mode": "cors", connection: "close" };
+    if (host !== "") headers.host = host;
     if (cookie) headers.cookie = cookie;
     if (csrf) headers["x-csrf-token"] = csrf;
     if (body !== undefined) headers["content-type"] = "application/json";
-    const req = httpRequest({ hostname: "127.0.0.1", port, path, method, headers }, (res) => {
+    const req = httpRequest({ hostname: "127.0.0.1", port, path, method, headers, setHost: host !== "" }, (res) => {
       let text = "";
       res.setEncoding("utf8");
       res.on("data", chunk => { text += chunk; });
       res.on("end", () => resolve({
         response: {
           status: res.statusCode,
-          headers: { get: name => res.headers[String(name).toLowerCase()] || null }
+          headers: { get: name => {
+            const value = res.headers[String(name).toLowerCase()];
+            return Array.isArray(value) ? value.join("; ") : (value || null);
+          } }
         },
         text
       }));
