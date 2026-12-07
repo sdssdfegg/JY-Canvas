@@ -189,6 +189,13 @@ async function main() {
       const r = await request(app.port, "/__b1__/vault/save", { method: "POST", cookie: other.cookie, csrf: session.csrf, body: { ref: "mock-vault:alpha", value: sentinel } });
       assert.equal(r.response.status, 403);
     });
+    await check("独立本机用户会话", "会话 Cookie 跨原型实例重放被拒绝", async () => {
+      const r = await request(logApp.port, "/__b1__/vault/read", {
+        method: "POST", cookie: session.cookie, csrf: session.csrf,
+        body: { ref: "mock-vault:alpha" }
+      });
+      assert.equal(r.response.status, 401);
+    });
     await check("Vault", "Mock Vault 保存虚构凭据并轮换一次性 CSRF nonce", async () => {
       const previousCsrf = session.csrf;
       const r = await request(app.port, "/__b1__/vault/save", { method: "POST", cookie: session.cookie, csrf: previousCsrf, body: { ref: "mock-vault:alpha", value: sentinel } });
@@ -253,7 +260,7 @@ async function main() {
     try {
       const expired = await unlock(expiredApp);
       await new Promise(resolve => setTimeout(resolve, 10));
-      await check("独立本机用户会话", "过期会话被拒绝", async () => {
+      await check("独立本机用户会话", "过期会话 Cookie 重放被拒绝", async () => {
         const r = await request(expiredApp.port, "/__b1__/vault/read", { method: "POST", cookie: expired.cookie, csrf: expired.csrf, body: { ref: "mock-vault:alpha" } });
         assert.equal(r.response.status, 401);
       });
