@@ -16,7 +16,7 @@
 - Origin 精确匹配 `http://127.0.0.1:<实际端口>`；缺失、null、跨源或错误端口拒绝。
 - 通过 Host IP literal + socket localAddress/remoteAddress loopback 绑定，恶意 DNS 名称即使解析至 loopback 也不能通过 Host allowlist。
 - 有状态请求要求 `Sec-Fetch-Site: same-origin`；拒绝缺失或跨站值。
-- challenge nonce 一次性、短时有效；Vault 操作另需会话绑定 CSRF token。
+- challenge nonce 一次性、短时有效；每次 Vault 操作都会消费并轮换会话绑定 CSRF token，旧 nonce 重放会被拒绝。
 - 会话 Cookie 为 HttpOnly、SameSite=Strict、短时有效；服务端内存保存会话状态。
 - Vault 初始化或操作失败均返回通用错误，不进行明文降级。
 - 日志仅记录固定事件名、错误码与时间，不记录请求体、Cookie、Token 或异常对象。
