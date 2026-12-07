@@ -258,7 +258,8 @@ export async function listenWithFallback(createServerForAttempt, startPort, fall
     }).catch((error) => ({ error }));
 
     if (!result.error) return { server, port: result.port, address: result.address };
-    try { server.close(); } catch { /* not listening */ }
+    // A failed EADDRINUSE bind never entered the listening state; do not call
+    // close() on an unbound server (Node reports ERR_SERVER_NOT_RUNNING).
     if (result.error.code !== "EADDRINUSE" || offset === fallbackLimit) throw result.error;
   }
   throw new Error("B1_LISTEN_FAILED");
