@@ -1,0 +1,54 @@
+name: DUAL-POOL-P0.5-B1 Mock Vault Prototype
+
+on:
+  push:
+    branches:
+      - security/dual-pool-p05-b1-mock-vault
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'server/features/customer-resource-hub-b1/**'
+      - 'scripts/verify/dual-pool-p05-b1-check.mjs'
+      - 'docs/dual-pool/DUAL-POOL-P0.5-B1-PROTOTYPE.md'
+      - '.github/workflows/dual-pool-p05-b1.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  b1-security-prototype:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run isolated B1 security tests
+        run: |
+          mkdir -p .b1-evidence
+          node scripts/verify/dual-pool-p05-b1-check.mjs | tee .b1-evidence/b1-test-results.json
+      - name: Verify no production wiring or dependency changes
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const app = fs.readFileSync('server/app.js', 'utf8');
+          const index = fs.readFileSync('server/index.js', 'utf8');
+          assert.equal(app.includes('customer-resource-hub-b1'), false);
+          assert.equal(index.includes('customer-resource-hub-b1'), false);
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          assert.equal(pkg.dependencies?.['node-fetch'], undefined);
+          assert.equal(pkg.devDependencies?.['node-fetch'], undefined);
+          NODE
+      - name: Upload B1 test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dual-pool-p05-b1-evidence
+          path: .b1-evidence/
+          if-no-files-found: warn
+          retention-days: 30
