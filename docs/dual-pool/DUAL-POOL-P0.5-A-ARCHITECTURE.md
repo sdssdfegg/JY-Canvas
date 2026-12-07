@@ -4,11 +4,11 @@
 
 ## 1. 架构裁决
 
-新增独立 Customer Resource Hub（CRH）资源管理域，管理客户自行持有/授权的账号、凭据引用、供应商能力、额度观察、资源选择与任务归属。它不是静音中转站的新渠道，不是 V207 智能执行架构的 Provider/KEY/Gateway 扩展，也不替换现有模型调用链。
+新增独立 Customer Resource Hub（CRH）客户资源管理域，只管理客户自己持有或明确授权的供应商账号及其客户资源：账号身份、授权状态、客户凭据引用、客户资源注册、模型版本、能力证据、客户额度观察和客户资源任务。CRH 不管理、不注册、不代理、不记账任何画板收费资源。它不是静音中转站的新渠道，不是 V207 智能执行架构的 Provider/KEY/Gateway 扩展，也不替换现有模型调用链。
 
-- 画板资源 owner 固定为 canvas；客户资源 owner 固定为 customer。凭据、额度池、任务记录、计费/使用记录分开管理。
+- CRH 内所有 ResourceDescriptor、QuotaPool、客户凭据引用和 CRH Task 的 resourceOwner 固定为 customer。画板资源继续由现有 api-gateway、channel.js、billing-gateway.js 及现有模型/渠道配置管理，绝不注册进 CRH；其凭据、额度账本、任务与计费仍归现有系统。
 - CRH 默认关闭。未启用、未配置、授权失败、故障或资源未知时，原有功能继续走原链路，CRH 不得自动介入。
-- 每次新资源调用必须绑定 resourceOwner、providerId、accountId、resourceId、quotaPoolId、taskId；开始后不可改变。
+- CRH 只为客户资源调用校验并签发 customer-scoped ExecutionGrant，绑定 customer owner、provider/account/resource/model/version/quota/task；不得签发 canvas grant。画板收费资源继续使用现有授权与计费门禁。
 - 资源来源由用户明确选择。客户额度耗尽/未知/供应商故障/超时，不得自动回落到画板收费资源。
 - 账号授权、模型发现、能力检测、额度查询是不同事实。不得以授权成功推断全模型/图像/视频/视觉/编辑能力。
 - 本阶段只设计，不新增 OAuth 回调、不保存真实 Token、不调用供应商 API、不修改业务代码。
@@ -79,13 +79,13 @@ server/features/customer-resource-hub/
 | capabilities | 按版本和证据检测能力/模态/约束 | 授权成功即全能力 |
 | quotas | 独立额度池、状态、观察时间与可信度 | 未知余额显示为有余额/跨 owner 汇总 |
 | tasks | CRH 生命周期与 owner 快照 | 与 DetailStudio 共用任务表 |
-| routing | 用户显式选择、校验资源、签发一次性执行许可 | 自动跨 owner fallback |
+| routing | 仅校验客户资源选择并签发 customer-scoped ExecutionGrant | 注册/选择 canvas 资源、签发 canvas grant、自动跨 owner fallback |
 | settings | CRH 独立启停与展示偏好 | 写入 jingyin-internal-settings-v3 |
 
 ## 6. 数据契约
 
 ResourceDescriptor 最少字段：
-- resourceId（CRH 唯一 ID）、providerId、accountId、resourceOwner（customer/canvas）
+- resourceId（CRH 唯一 ID）、providerId、accountId、resourceOwner（固定 customer；canvas 不属于本契约）
 - logicalModelId、providerModelId、modelVersion
 - capabilities[]、inputModalities[]、outputModalities[]、constraints
 - pricing {state: free/paid/unknown/unavailable, currency?, unit?, amount?, evidenceUrl?, observedAt?}
@@ -96,7 +96,7 @@ ResourceDescriptor 最少字段：
 
 CapabilityEvidence 记录 capabilityId、supported(true/false/unknown)、evidenceType(official_catalog/provider_probe/observed_task/manual_assertion)、evidenceRef、observedAt、modelVersion。模态独立记录 text/image/audio/video/file/structured-data。能力分别表达 chat、vision、image_generation、image_edit、video_generation、embedding、agent_task；未经验证即 unknown。
 
-QuotaPool 至少包括 quotaPoolId、resourceOwner、providerId、accountId、poolKind(account/model/endpoint/subscription/task/unknown)、sharingScope(private/shared/unknown)、unit、limit/used/remaining/resetAt、state(free/paid/unknown/unavailable/exhausted)、observedAt、evidenceRef。账号可有多个池；共享池使用同一 ID，不能把观测值相加。
+CRH QuotaPool 仅表示 customer owner 下由客户供应商账号提供或观察到的额度池，至少包括 quotaPoolId、resourceOwner（固定 customer）、providerId、accountId、poolKind(account/model/endpoint/subscription/task/unknown)、sharingScope(private/shared/unknown)、unit、limit/used/remaining/resetAt、state(free/paid/unknown/unavailable/exhausted)、observedAt、evidenceRef。账号可有多个池；共享池使用同一 ID，不能把观测值相加。画板额度不进入此结构。
 
 CRH Task 创建时冻结 owner/provider/account/resource/model/version/quotaPool。状态建议 draft → awaiting_user_confirmation → queued → running → succeeded/failed/cancelled/needs_confirm/unknown_terminal。上游请求已发出但响应不确定时进入 needs_confirm，先查询供应商状态；无查询能力则人工确认后才能发起新 attempt。
 
@@ -129,15 +129,54 @@ CRH Task 创建时冻结 owner/provider/account/resource/model/version/quotaPool
 ### 豆包个人网页/桌面账号
 BLOCKED/UNKNOWN。无已核验官方授权 API 证据。禁止 Cookie 注入、浏览器凭据读取、本地会话抓取、绕过登录/风控或模拟个人账号网页操作。
 
-## 8. 资源选择与计费隔离
+## 8. 双资源来源展示、独立执行路径与逐任务收费确认
 
-1. UI 明确区分“客户资源”和“画板资源”，不提供默认自动选择；调用前显示账号、模型版本、额度状态和费用信息。
-2. 用户选客户资源后，只允许该资源执行；额度 unknown/耗尽、授权失败或不可用则停止并提示，不回落画板资源。
-3. 用户选画板资源时，收费调用必须展示确认并记录确认事件与 task 关联。
-4. 客户端传入 owner/resourceId 仅是请求意图；服务端须从 CRH 注册表复核，并签发绑定 owner/resource/model/quota/task 的一次性执行许可。
-5. 两个 owner 的 quota ledger、pricing、attempt ledger、usage record 分开。不得把客户调用记入静音中转站账单，反之亦然。
-6. 历史任务、结果元数据保留 resourceOwner/provider/account/modelVersion，防止同名模型来源混淆。
-7. 超时/响应丢失/进程重启等不确定状态进入 needs_confirm；先查供应商任务 ID；无法查询则要求人工确认，不盲目重发。
+### 8.1 展示层与底层所有权分离
+
+如产品需要在同一资源选择界面展示两类选项，只允许建立独立只读展示投影（建议 UnifiedResourceOption），用于呈现名称、来源标签、模型版本、能力摘要、费用提示和可用状态。它是 UI view-model，不是资源注册表、ResourceDescriptor、QuotaPool，也不保存凭据或执行权限。
+
+customer option 只从 CRH 的 customer ResourceDescriptor 投影；canvas option 只从现有画板资源/模型渠道配置投影。CRH 不读取、复制或注册 canvas 底层凭据和额度账本。同名模型不得合并成一个可执行资源。选择后必须按 sourceOwner 分流。
+
+### 8.2 两条独立执行路径
+
+- customer：用户明确选择 customer option → CRH 服务端校验账号授权、客户资源、模型版本、能力证据和客户 QuotaPool → CRH 签发仅适用于 customer owner 的一次性 ExecutionGrant → 客户 provider adapter 执行。
+- canvas：用户明确选择 canvas option → 现有画板资源系统解析模型/渠道 → 现有授权与计费门禁执行逐任务收费确认 → 现有画板请求链路执行。CRH 不参与此路径，不签发许可、不管理凭据、不查询或记账画板额度。
+
+未选择来源时不自动选择；客户资源失败不得切换到 canvas。用户主动改选另一来源时，必须结束当前 attempt 并重新创建任务/确认，不复用原 owner 状态。
+
+### 8.3 画板收费确认（由现有画板收费系统负责）
+
+每一次可能产生画板收费的任务，都必须在实际发起收费调用前具备一条服务端可验证、一次性、任务级、输入级、参数级、价格规则级的确认记录。不能以“用户曾经同意过”“已启用画板资源”或“本次会话已确认”代替。
+
+确认记录至少包含：
+- confirmationId
+- taskId
+- resourceOwner（固定 canvas）
+- providerId
+- accountId
+- resourceId
+- providerModelId
+- modelVersion
+- inputFingerprint（规范化任务输入摘要）
+- parameterFingerprint（所有影响执行或价格参数的摘要）
+- pricingSnapshot（确认时价格、计价单位、币种、计费维度及来源证据快照）
+- pricingRuleVersion
+- confirmedAt
+- confirmationStatus（pending / confirmed / cancelled / expired / consumed / revoked）
+
+执行前服务端必须重新读取当前任务、资源、模型版本、输入、价格规则与参数，重新计算 fingerprint 并逐项核对。只有状态为 confirmed、未过期、未使用且所有绑定字段完全一致时，才允许创建收费 attempt。收费 attempt 创建与 confirmationStatus=consumed 必须原子化，防止并发重放。
+
+以下情况必须使旧确认失效并重新确认：更换画板收费资源/provider/account/resourceId；更换模型或 modelVersion；修改任务输入；修改任何影响价格或执行范围的参数；价格或 pricingRuleVersion 变化；确认记录过期、已使用、被撤销或关联任务已取消。取消确认不扣费。没有有效确认记录不得发起画板收费调用。
+
+客户资源确认与画板收费确认属于不同 owner 域，不得互相复用。客户资源授权、客户 API Key 有效、客户额度状态均不能替代 canvas 收费确认。
+
+### 8.4 超时与收费 attempt
+
+收费 attempt 发出后若超时、连接中断或服务重启，且无法证明供应商未执行，任务必须进入 needs_confirm / execution_unknown。不得自动创建新的收费 attempt，不得自动切换到 customer 或其他 canvas 资源。先按供应商可验证的 request/task ID 查询；没有可用查询证据时保留未知状态，等待用户明确处理。
+
+### 8.5 账本与任务归属
+
+CRH 只保存 customer owner 的资源任务与客户额度观察；画板收费账本、确认记录、attempt 和 usage 仍归现有画板系统。两边不共用 QuotaPool、凭据、任务主记录或幂等命名空间。跨来源 UI 展示只允许只读聚合，不允许合并账本或推导余额。
 
 ## 9. 最小接入点与严禁修改
 

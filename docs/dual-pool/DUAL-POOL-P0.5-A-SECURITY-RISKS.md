@@ -121,3 +121,34 @@
 6. WorkBuddy CLI Beta 的 auth token 生命周期、默认 bind address 与版本兼容矩阵需实际本地无凭据验证。
 7. 当前 Windows Node 服务是否始终以交互登录用户身份运行，需在实际安装/启动方式确认。
 8. 供应商数据保留/审计要求与客户账号删除后的法定保留期限需产品/法务确认。
+
+
+## R1 本机安全补充：loopback 不是认证
+
+### 已核验的现有监听代码
+
+直接核验当前 PR 分支：
+- server/index.js 调用 listenOnPort(PORT)。
+- server/core/app-bootstrap.js 使用 app.listen(port, "127.0.0.1")，明确绑定 IPv4 loopback。
+- 端口来自 server/core/runtime-config.js 的 PORT；EADDRINUSE 时按现有逻辑递增尝试。
+- server/app.js 当前装配 Express、中间件与路由。
+
+因此当前服务监听地址已确认是 127.0.0.1，但端口不是安全设计可硬编码的常量。现有代码不能证明未来 CRH 管理 API 已具备 Host/Origin、DNS Rebinding、独立本机会话或 CSRF 防护；CRH 管理 API 尚未实现。只监听 localhost 不能省略安全审查。
+
+### 强制控制
+
+1. **Host 校验**：管理端点只接受当前服务实际绑定的 loopback 地址和当前端口精确组合；拒绝外部域名、自定义 Host、内网地址、通配符和错误端口。
+2. **Origin 校验**：浏览器管理请求必须与服务启动时登记的精确可信 origin（scheme/host/port）完全一致。缺失、null、跨源或异常 Origin 一律拒绝；禁止宽松后缀匹配。
+3. **DNS Rebinding**：不能只检查解析 IP 是否为 loopback。必须同时校验 Host、Origin、实际 socket remoteAddress、解析地址和监听端口；攻击者域名即使解析到 127.0.0.1 也必须拒绝。
+4. **Fetch Metadata**：结合 Sec-Fetch-Site 等字段拒绝跨站请求；不得将其作为唯一防线。
+5. **独立本机用户会话**：凭据管理 API 必须有独立的本机用户会话授权和用户可感知的解锁动作。来自 127.0.0.1、能打开普通应用页面或持有普通业务会话，不等于有 Vault 管理权限。
+6. **CSRF**：有状态操作必须校验一次性/短时 CSRF nonce，并结合 Origin、Fetch Metadata。CORS 不是 CSRF 防护；不得反射任意 Origin、使用通配符 CORS 或仅依赖 SameSite。
+7. **可信来源限制**：只接受可信本机来源和授权会话；拒绝远程、LAN、未知 Host/Origin 和无法证明安全上下文的请求。不得为了方便改为监听 0.0.0.0。
+8. **会话秘密**：会话秘密不得放 localStorage/sessionStorage。若用 Cookie，需 HttpOnly、SameSite=Strict、最小 Path 和短期过期；若当前 HTTP loopback 部署无法满足安全属性，P0.5-B 必须先验证更安全的本机握手/HTTPS 方案。
+9. **Vault fail closed**：Vault 不可用、Host/Origin 不匹配、会话失败、CSRF 缺失/重放时，不保存、不读取、不轮换、不删除凭据，不继续授权。
+10. **不返回 Token**：不存在通用读取 Token API；Token 不得返回浏览器、写日志、异常、崩溃报告或测试输出。
+
+### P0.5-B 必须先做无真实凭据本机安全原型
+
+至少测试：可信 Host/Origin；伪造 Host/错误端口；缺失/null/跨源 Origin；DNS Rebinding 模拟；跨站表单/fetch/导航；CSRF 缺失/重放；无效/过期会话；端口 fallback 后 origin 绑定；Vault unavailable；Token 不进入浏览器/日志。全部使用 mock Vault 和虚构凭据，不访问真实供应商。未通过独立安全审查前，不得接入真实凭据或 OAuth refresh_token。
+

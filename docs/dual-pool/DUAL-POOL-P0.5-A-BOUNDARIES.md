@@ -104,3 +104,26 @@ resourceOwner / providerId / accountId / resourceId / logicalModelId / providerM
 - WorkBuddy CLI Beta 的版本兼容、稳定性承诺、与 Open API OAuth 账号的身份关联未知。
 - 方舟仅 API Key 可读取的账号余额/限额信息范围未知；Models API 不等于额度 API。
 - 各模型对特定客户账号的实际能力和额度须运行时核验。
+
+
+## R1 规范性修订：CRH 仅管理 customer owner
+
+本节优先于本文前文中任何可能被理解为 CRH 管理 canvas 资源的表述。
+
+- CRH 只管理客户自己持有或明确授权的资源。CRH ResourceDescriptor.resourceOwner 与 CRH QuotaPool.resourceOwner 均固定为 customer。
+- canvas 资源继续由现有 api-gateway、channel.js、billing-gateway.js、模型/渠道配置和原有计费系统管理。禁止把 canvas 资源注册进 CRH；CRH 不保存 canvas 凭据、不管理 canvas 额度、不维护 canvas 计费账本、不签发 canvas ExecutionGrant。
+- 如需同屏展示两类资源，使用只读 UnifiedResourceOption 展示投影；customer 选项从 CRH 来，canvas 选项从现有画板资源系统来。展示层不成为统一资源注册表。
+- customer 执行：用户选择 customer → CRH 校验 → CRH 签发 customer-only ExecutionGrant → 客户资源执行。
+- canvas 执行：用户选择 canvas → 现有画板资源系统 → 现有授权/计费门禁与逐任务收费确认 → 原有画板执行路径。
+
+## R1 画板收费确认：任务、输入、参数和价格规则绑定
+
+画板收费确认由现有画板收费域负责，不能由 CRH 代管。每条确认记录至少绑定：
+confirmationId、taskId、resourceOwner=canvas、providerId、accountId、resourceId、providerModelId、modelVersion、inputFingerprint、parameterFingerprint、pricingSnapshot、pricingRuleVersion、confirmedAt、confirmationStatus。
+
+服务端执行前重新读取实际任务、资源、模型版本、输入、参数、价格和规则版本并核验。只有 confirmed、未过期、未使用、未撤销且全部字段一致时才允许创建收费 attempt；attempt 创建与确认标记 consumed 必须原子化。
+
+更换资源/provider/account、模型或版本、输入内容、任何影响价格/执行范围的参数，或价格/规则版本变化，均必须重新确认。过期、已使用、取消、撤销或任务取消的确认记录无效。取消确认不扣费；没有有效确认不得发起收费调用。customer 与 canvas 确认不得互相复用。
+
+收费请求可能已送达但超时/响应丢失时，进入 needs_confirm / execution_unknown；不得自动创建新的收费 attempt，不得自动跨 owner fallback。
+

@@ -79,3 +79,25 @@ P0.5-B/C/D 默认不修改：
 ## 6. 本阶段结论
 
 P0.5-A 仅建立设计方向。建议先审核四份文档，尤其是 WorkBuddy OAuth client_secret 的安全前置条件、OS Vault 可行性、资源 owner 不可变与不自动 fallback 四项。不得把本计划视为 P0.5-B 的实施授权。
+
+
+## R1 架构一致性修订：CRH customer-only
+
+- CRH 只管理 customer owner 的客户账号、凭据引用、资源、模型能力、客户额度和客户资源任务。
+- canvas owner 继续由现有 api-gateway、channel.js、billing-gateway.js 和现有模型/渠道配置管理。CRH 不注册 canvas 资源、不管理 canvas 凭据/额度/账本、不签发 canvas ExecutionGrant。
+- 同屏展示可使用只读 UnifiedResourceOption 投影；customer 选项由 CRH 提供，canvas 选项由现有画板资源系统提供。两个底层资源事实源和执行路径独立。
+- customer 路径：用户选择 customer → CRH 校验 → customer-only ExecutionGrant → 客户资源执行。
+- canvas 路径：用户选择 canvas → 现有画板资源系统 → 原有计费门禁及逐任务收费确认 → 画板资源执行。
+
+## R1 画板逐任务收费确认
+
+由现有画板收费域负责。确认记录必须绑定 confirmationId、taskId、resourceOwner=canvas、providerId、accountId、resourceId、providerModelId、modelVersion、inputFingerprint、parameterFingerprint、pricingSnapshot、pricingRuleVersion、confirmedAt、confirmationStatus。
+
+执行前服务端必须重新计算输入/参数 fingerprint 并核验资源、模型版本、价格快照和规则版本。只有确认状态 confirmed、未过期、未使用、未撤销且字段全部匹配时才允许创建收费 attempt；创建 attempt 与标记 consumed 必须原子化。
+
+更换收费资源、provider/account、模型/版本、任务输入、影响价格的参数、价格或规则版本变化，以及确认过期/已使用/取消/撤销/任务取消，都必须重新确认。取消确认不扣费。没有有效确认不得发起收费调用。超时或执行状态未知不得自动创建新的收费 attempt。
+
+## R1 P0.5-B 本机安全前置
+
+P0.5-B 首先完成无真实凭据的本机安全原型：核验当前 127.0.0.1 监听和动态端口；实现/验证精确 Host 与 Origin allowlist、DNS Rebinding 防护、独立本机用户会话、CSRF nonce、Fetch Metadata、可信本机来源限制及 Vault unavailable fail closed。loopback 不等于认证；CORS 不等于 CSRF。原型未通过前不得接入真实 Token、refresh_token 或供应商账号。
+
