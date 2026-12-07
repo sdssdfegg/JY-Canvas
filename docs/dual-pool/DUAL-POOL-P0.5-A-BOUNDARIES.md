@@ -55,7 +55,7 @@ resourceOwner / providerId / accountId / resourceId / logicalModelId / providerM
 
 规则：
 1. 用户选择 customer：仅 customer 资源执行；不满足能力、授权或额度前置条件时 fail closed。
-2. 用户选择 canvas：走现有画板路径，并在收费调用前确认；确认记录绑定该 task。
+2. 用户选择 canvas：走现有画板路径，并在收费调用前确认；确认记录绑定现有画板收费系统管理的 canvas task，不属于 CRH Task，也不得写入或映射到 CRH 的 awaiting_user_confirmation 状态。canvas 收费确认记录、状态、attempt 与账本均由现有画板收费系统独立管理。
 3. 用户未选择：不调用 CRH；现有功能保持原行为。不得默认替用户选择客户或画板资源。
 4. customer 资源耗尽、unknown、timeout、provider unavailable：只停止并说明原因；不自动转 canvas。
 5. 用户想换 owner：结束/取消当前 attempt，重新呈现费用和资源摘要，由用户重新选择并确认，创建新的 task/attempt。
