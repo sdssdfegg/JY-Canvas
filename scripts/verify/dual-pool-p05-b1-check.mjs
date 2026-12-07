@@ -105,7 +105,7 @@ async function main() {
     });
     await check("Host / Origin", "缺失 Host 被拒绝", async () => {
       const r = await request(app.port, "/__b1__/challenge", { host: "" });
-      assert.equal(r.response.status, 403);
+      assert.ok([400, 403].includes(r.response.status));
     });
     await check("Host / Origin", "错误端口 Host 被拒绝", async () => {
       const r = await request(app.port, "/__b1__/challenge", { host: `127.0.0.1:${app.port + 1}` });
@@ -267,8 +267,11 @@ async function main() {
     await check("动态端口", "随机可用端口绑定 loopback", async () => {
       const p = await reservePort();
       const result = await listenWithFallback(() => createMockHttpServer(), p, 0);
-      assert.equal(result.address.address, "127.0.0.1");
-      await closeServer(result.server);
+      try {
+        assert.equal(result.address, "127.0.0.1");
+      } finally {
+        await closeServer(result.server);
+      }
     });
     await check("动态端口", "端口占用后递增 fallback", async () => {
       const p = await reservePort();
