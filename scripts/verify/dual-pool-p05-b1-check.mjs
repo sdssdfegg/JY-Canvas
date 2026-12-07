@@ -282,7 +282,7 @@ async function main() {
     function awaitImportHttp() {
       return { createServer: (handler) => {
         // Node's HTTP server constructor is imported below through a static binding.
-        return new HttpServer(handler);
+        return HttpServer(handler);
       }};
     }
 
