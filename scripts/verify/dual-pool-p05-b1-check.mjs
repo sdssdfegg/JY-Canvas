@@ -229,6 +229,25 @@ async function main() {
       const r = await request(logApp.port, "/__b1__/vault/read", { method: "POST", cookie: (await unlock(logApp)).cookie, csrf: "invalid", body: { ref: "mock-vault:alpha" } });
       assert.equal(r.text.includes(sentinel), false);
     });
+    await check("Token 泄露", "请求 URL 查询参数中的虚构 Token 不会被错误响应回显", async () => {
+      const r = await request(logApp.port, `/__b1__/not-found?token=${encodeURIComponent(sentinel)}`);
+      assert.equal(r.response.status, 404);
+      assert.equal(r.text.includes(sentinel), false);
+    });
+    await check("Token 泄露", "Vault 异常响应不包含 Token 或异常堆栈", async () => {
+      const broken = await boot({ vault: createMockVault({ writeFails: true }) });
+      try {
+        const s = await unlock(broken);
+        const r = await request(broken.port, "/__b1__/vault/save", {
+          method: "POST", cookie: s.cookie, csrf: s.csrf,
+          body: { ref: "mock-vault:alpha", value: sentinel }
+        });
+        assert.equal(r.response.status, 503);
+        assert.equal(r.text.includes(sentinel), false);
+        assert.equal(r.text.includes("MockVaultError"), false);
+        assert.equal(r.text.includes("stack"), false);
+      } finally { await broken.close(); }
+    });
 
     const expiredApp = await boot({ ttl: 1 });
     try {
