@@ -290,7 +290,7 @@ async function main() {
         assert.equal(r.response.status, 200);
         const bad = await request(result.port, "/probe", { host: `127.0.0.1:${p}`, origin: `http://127.0.0.1:${p}` });
         assert.equal(bad.response.status, 403);
-        await new Promise(resolve => result.server.close(resolve));
+        await closeServer(result.server);
       } finally { await closeServer(blocker); }
     });
 
