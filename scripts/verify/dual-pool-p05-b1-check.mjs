@@ -14,9 +14,11 @@ async function check(group, name, fn) {
     passed += 1;
     groups.set(group, (groups.get(group) || 0) + 1);
     results.push({ group, name, status: "PASS" });
+    process.stdout.write(`PASS [${group}] ${name}\n`);
   } catch (error) {
     failed += 1;
     results.push({ group, name, status: "FAIL", reason: error?.message || "unknown" });
+    process.stdout.write(`FAIL [${group}] ${name}: ${error?.message || "unknown"}\n`);
   }
 }
 
