@@ -266,8 +266,7 @@ async function main() {
     });
     await check("动态端口", "随机可用端口绑定 loopback", async () => {
       const p = await reservePort();
-      const prototype = createB1Prototype({ vault: createMockVault() });
-      const result = await listenWithFallback(() => prototype.server, p, 0);
+      const result = await listenWithFallback(() => createB1Prototype({ vault: createMockVault() }).server, p, 0);
       try {
         assert.equal(result.address, "127.0.0.1");
         const good = await request(result.port, "/__b1__/challenge");
@@ -281,8 +280,7 @@ async function main() {
       const blocker = createNetServer();
       await new Promise((resolve, reject) => blocker.listen(p, "127.0.0.1", resolve).once("error", reject));
       try {
-        const prototype = createB1Prototype({ vault: createMockVault() });
-        const result = await listenWithFallback(() => prototype.server, p, 2);
+        const result = await listenWithFallback(() => createB1Prototype({ vault: createMockVault() }).server, p, 2);
         assert.equal(result.port, p + 1);
         const good = await request(result.port, "/__b1__/challenge");
         assert.equal(good.response.status, 200);
