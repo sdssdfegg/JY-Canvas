@@ -30,7 +30,7 @@ jobs:
       - name: Run isolated B1 security tests
         run: |
           mkdir -p .b1-evidence
-          node scripts/verify/dual-pool-p05-b1-check.mjs | tee .b1-evidence/b1-test-results.json
+          timeout 120s node scripts/verify/dual-pool-p05-b1-check.mjs | tee .b1-evidence/b1-test-run.log
       - name: Verify no production wiring or dependency changes
         run: |
           node --input-type=module <<'NODE'
