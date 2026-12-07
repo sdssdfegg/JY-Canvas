@@ -266,9 +266,12 @@ async function main() {
     });
     await check("动态端口", "随机可用端口绑定 loopback", async () => {
       const p = await reservePort();
-      const result = await listenWithFallback(() => createMockHttpServer(), p, 0);
+      const prototype = createB1Prototype({ vault: createMockVault() });
+      const result = await listenWithFallback(() => prototype.server, p, 0);
       try {
         assert.equal(result.address, "127.0.0.1");
+        const good = await request(result.port, "/__b1__/challenge");
+        assert.equal(good.response.status, 200);
       } finally {
         await closeServer(result.server);
       }
@@ -278,43 +281,31 @@ async function main() {
       const blocker = createNetServer();
       await new Promise((resolve, reject) => blocker.listen(p, "127.0.0.1", resolve).once("error", reject));
       try {
-        const result = await listenWithFallback(() => createMockHttpServer(), p, 2);
+        const prototype = createB1Prototype({ vault: createMockVault() });
+        const result = await listenWithFallback(() => prototype.server, p, 2);
         assert.equal(result.port, p + 1);
+        const good = await request(result.port, "/__b1__/challenge");
+        assert.equal(good.response.status, 200);
         await closeServer(result.server);
       } finally { await closeServer(blocker); }
     });
-    await check("动态端口", "fallback 端口重新绑定精确 Host/Origin", async () => {
+    await check("动态端口", "fallback 后原型仍按新端口校验 Host/Origin", async () => {
       const p = await reservePort();
       const blocker = createNetServer();
       await new Promise((resolve, reject) => blocker.listen(p, "127.0.0.1", resolve).once("error", reject));
       try {
-        const result = await listenWithFallback(() => createMockHttpServer(), p, 2);
-        const r = await request(result.port, "/probe", { host: `127.0.0.1:${result.port}`, origin: `http://127.0.0.1:${result.port}` });
-        assert.equal(r.response.status, 200);
-        const bad = await request(result.port, "/probe", { host: `127.0.0.1:${p}`, origin: `http://127.0.0.1:${p}` });
-        assert.equal(bad.response.status, 403);
-        await closeServer(result.server);
+        const prototype = createB1Prototype({ vault: createMockVault() });
+        const result = await listenWithFallback(() => prototype.server, p, 2);
+        try {
+          const good = await request(result.port, "/__b1__/challenge");
+          assert.equal(good.response.status, 200);
+          const bad = await request(result.port, "/__b1__/challenge", {
+            host: `127.0.0.1:${p}`, origin: `http://127.0.0.1:${p}`
+          });
+          assert.equal(bad.response.status, 403);
+        } finally { await closeServer(result.server); }
       } finally { await closeServer(blocker); }
     });
-
-    // A separate minimal probe server exercises the exact same listener helper.
-    function createMockHttpServer() {
-      const { createServer } = awaitImportHttp();
-      return createServer((req, res) => {
-        const port = res.socket.localPort;
-        const valid = req.headers.host === `127.0.0.1:${port}`
-          && req.headers.origin === `http://127.0.0.1:${port}`
-          && req.socket.localAddress === "127.0.0.1";
-        res.writeHead(valid ? 200 : 403, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: valid }));
-      });
-    }
-    function awaitImportHttp() {
-      return { createServer: (handler) => {
-        // Node's HTTP server constructor is imported below through a static binding.
-        return HttpServer(handler);
-      }};
-    }
 
     await check("Token 泄露", "虚构 Token 标记未进入生产原型源码", async () => {
       const fs = await import("node:fs/promises");
