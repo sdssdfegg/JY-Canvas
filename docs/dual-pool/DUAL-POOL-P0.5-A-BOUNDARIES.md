@@ -127,3 +127,12 @@ confirmationId、taskId、resourceOwner=canvas、providerId、accountId、resour
 
 收费请求可能已送达但超时/响应丢失时，进入 needs_confirm / execution_unknown；不得自动创建新的收费 attempt，不得自动跨 owner fallback。
 
+
+
+## R1 BLOCKED / UNKNOWN 状态一致性
+
+- WorkBuddy Open API OAuth：在官方 public-client/PKCE 或可信后端 client_secret 托管/兑换方案得到证据并完成安全审查前，保持 BLOCKED；不得把 client_secret 随本地应用分发。
+- WorkBuddy Local Assistant：实际模型身份/版本、计费归属和完整任务状态能力保持 UNKNOWN；授权成功不代表通用模型能力。
+- WorkBuddy CLI HTTP API Beta：版本兼容、权限边界、身份关联和稳定性保持 UNKNOWN；仅能作为单独评估的本机执行端，不与 Open API OAuth 混同。
+- 豆包个人网页/桌面账号：保持 BLOCKED/UNKNOWN；无官方授权证据前，禁止 Cookie 注入、浏览器凭据读取、本地会话抓取或绕过验证。
+- 火山方舟仅 API Key 的账户级余额/限额范围保持 UNKNOWN；Models API 可见不等于额度可用。
