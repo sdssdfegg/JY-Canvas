@@ -1,0 +1,86 @@
+name: DUAL-POOL-P0.5-B1 Mock Vault Prototype
+
+on:
+  push:
+    branches:
+      - security/dual-pool-p05-b1-mock-vault
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'server/features/customer-resource-hub-b1/**'
+      - 'scripts/verify/dual-pool-p05-b1-check.mjs'
+      - 'docs/dual-pool/DUAL-POOL-P0.5-B1-PROTOTYPE.md'
+      - '.github/workflows/dual-pool-p05-b1.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  b1-security-prototype:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run isolated B1 security tests
+        run: |
+          set -o pipefail
+          mkdir -p b1-evidence
+          timeout 120s node scripts/verify/dual-pool-p05-b1-check.mjs | tee b1-evidence/b1-test-run.log
+      - name: Verify no production wiring or dependency changes
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const app = fs.readFileSync('server/app.js', 'utf8');
+          const index = fs.readFileSync('server/index.js', 'utf8');
+          assert.equal(app.includes('customer-resource-hub-b1'), false);
+          assert.equal(index.includes('customer-resource-hub-b1'), false);
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          assert.equal(pkg.dependencies?.['node-fetch'], undefined);
+          assert.equal(pkg.devDependencies?.['node-fetch'], undefined);
+          NODE
+      - name: Scan B1 diff and evidence for accidental secrets
+        run: |
+          git fetch --no-tags origin b369ae81337034e08a0615dec20d5678f8032489
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const base = 'b369ae81337034e08a0615dec20d5678f8032489';
+          const files = execFileSync('git', ['diff', '--name-only', base, 'HEAD'], { encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean).sort();
+          const expected = [
+            '.github/workflows/dual-pool-p05-b1.yml',
+            'docs/dual-pool/DUAL-POOL-P0.5-B1-PROTOTYPE.md',
+            'scripts/verify/dual-pool-p05-b1-check.mjs',
+            'server/features/customer-resource-hub-b1/mock-vault.js',
+            'server/features/customer-resource-hub-b1/prototype.js'
+          ].sort();
+          assert.deepEqual(files, expected, 'Unexpected file outside the B1 allowlist');
+          const diff = execFileSync('git', ['diff', '--unified=0', base, 'HEAD', '--', '.',
+            ':!scripts/verify/dual-pool-p05-b1-check.mjs'], { encoding: 'utf8' });
+          const secretPatterns = [
+            /\b(?:sk|rk|pk)-[A-Za-z0-9]{24,}\b/,
+            /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
+            /\bBearer\s+[A-Za-z0-9._~+/=-]{24,}/i
+          ];
+          for (const pattern of secretPatterns) assert.equal(pattern.test(diff), false, `Secret-like value detected: ${pattern}`);
+          const evidence = fs.readFileSync('b1-evidence/b1-test-run.log', 'utf8');
+          assert.equal(evidence.includes('B1_FAKE_TOKEN_SENTINEL_7f3a9c'), false, 'Fixture marker leaked into CI evidence');
+          const prototype = fs.readFileSync('server/features/customer-resource-hub-b1/prototype.js', 'utf8');
+          assert.equal(/localStorage|sessionStorage/.test(prototype), false, 'Browser storage reference found in prototype');
+          NODE
+      - name: Upload B1 test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dual-pool-p05-b1-evidence
+          path: b1-evidence/
+          if-no-files-found: warn
+          retention-days: 30
