@@ -4,17 +4,51 @@
 
 ## 1. 阶段划分与依赖顺序
 
-### P0.5-B：独立资源域基础设施与安全验证
-目标：证明 CRH 可以独立存在，不触碰任何成熟业务链路。
-范围：
-1. 在 server/features/customer-resource-hub 建立 domain/accounts/providers/credentials/resources/models/capabilities/quotas/tasks/routing/settings/tests 结构。
-2. 实现最小资源契约、owner policy、model identity、quota pool 和 task state 的纯逻辑层。
-3. 做 OS Vault 技术验证：Windows Credential Manager 优先，DPAPI 备选；macOS Keychain、Linux Secret Service 兼容策略；Vault 不可用必须 fail closed。
-4. 设计独立 data/customer-resource-hub 元数据存储与备份排除规则。
-5. 新增 CRH 独立管理 API，但默认 feature flag 关闭；不注册任何现有功能自动调用。
-6. WorkBuddy OAuth 只做文档/官方证据核验；public-client/PKCE 或可信后端兑换未证实前不写真实 OAuth。
-验收：owner 隔离契约测试、Vault mock 测试、启动隔离测试、旧功能请求快照不变；无真实供应商凭据。
-停止点：B 完成后停止等待负责人审核。
+### P0.5-B：CRH 基础设施（强制安全门槛，按 B1 → B2 → B3 顺序）
+
+P0.5-B 必须严格按以下三个阶段顺序实施。不得并行、跳过或合并阶段；前一阶段未通过并形成可审查证据，不得进入下一阶段。P0.5-B 不包含真实凭据、真实 OAuth 或真实供应商接入的默认授权。
+
+#### 阶段 B1：无真实凭据的本机安全原型
+
+目标：先证明本机管理边界与秘密处理机制安全可行。仅允许使用 Mock Vault 和完全虚构的测试凭据，不得使用真实客户凭据、真实 Token、refresh_token、client_secret 或供应商账号，不得调用真实供应商。
+
+必须验证并提供可重复测试证据：
+1. 精确 Host 校验及非法 Host 拒绝。
+2. 精确 Origin 校验，包括缺失、null、跨源和异常 Origin 拒绝。
+3. DNS Rebinding 防护；不能只依赖解析 IP 为 loopback。
+4. CSRF 防护，包括 nonce 缺失、无效、过期和重放；同时验证 Fetch Metadata（如 Sec-Fetch-Site）跨站请求拒绝。
+5. 独立本机用户会话授权，不得把 loopback、普通应用会话或能访问本机页面当作身份认证。
+6. 动态端口与端口 fallback：可信 Origin 必须绑定实际监听端口，端口变化后旧会话/Origin 不得继续有效。
+7. Mock Vault unavailable 时 fail closed：拒绝保存、读取、轮换、删除和授权，不得降级明文或继续执行。
+8. Token/虚构凭据不进入浏览器响应、前端存储、日志、异常、崩溃信息和测试输出。
+
+B1 交付：原型设计与实现说明、Mock Vault/虚构凭据说明、上述正向及负向测试原始结果、失败项清单。任一关键测试未通过，停止在 B1，不得进入 B2 或 B3。
+
+#### 阶段 B2：独立安全审查
+
+前置：B1 全部测试完成并提交完整证据。
+
+必须完成：
+1. 提供 B1 全部测试证据、测试环境/版本/命令和可复现步骤。
+2. 全部负向安全测试通过；不得存在绕过 Host/Origin、DNS Rebinding、CSRF/Fetch Metadata、会话认证、端口绑定、Vault fail closed 或秘密泄露的失败项。
+3. 由非该原型实现者进行独立安全边界检查，覆盖浏览器→本机服务→会话→Vault 的信任边界和失败路径。
+4. 输出独立审查报告、问题清单及修复复测证据。
+
+任何关键测试失败、证据缺失或独立审查未通过，必须停止，不得进入 B3；修复后须重新完成受影响测试并重新审查。不得以风险接受或暂时绕过代替通过。
+
+#### 阶段 B3：CRH 基础管理 API
+
+只有 B1 与 B2 全部通过，且项目负责人对 B3 单独书面授权后，才允许实现独立 CRH 管理 API。
+
+实施约束：
+1. API 必须独立属于 CRH customer 管理域，只处理 customer owner 资源。
+2. 默认 feature flag 关闭；关闭时旧功能继续原有调用链，CRH 不得介入。
+3. 不接入真实凭据、真实 OAuth、真实 refresh_token、真实 client_secret 或真实供应商；仅使用 Mock Vault 和虚构凭据。
+4. 不注册 canvas 资源，不处理 canvas 收费确认、canvas attempt 或画板收费账本；不修改现有画板计费路径。
+5. 不影响旧功能，不改动成熟业务调用链；任何必要的额外改动必须另行提交影响分析并取得负责人书面授权。
+6. B3 完成后停止，等待负责人审核，不自动进入 P0.5-C。
+
+B3 交付：独立 CRH 管理 API 设计/实现说明、默认关闭证明、隔离与零回归测试、接口安全测试报告。B3 不构成真实凭据或真实供应商接入授权。
 
 ### P0.5-C：首个供应商适配器（优先火山方舟 API Key）
 前置：B PASS；方舟 API Key 官方接口/模型目录/额度边界复核；客户资源设置入口获得独立授权。
@@ -31,7 +65,7 @@
 
 ## 2. 建议顺序
 
-P0.5-A（本设计） → P0.5-B（独立基础设施与 Vault 验证） → P0.5-C（火山方舟首个适配器） → P0.5-D（单功能试点）。WorkBuddy Open API OAuth 与 Local Assistant 应在官方 public-client/PKCE 或安全后端授权问题解决后另立子任务；WorkBuddy CLI Beta 应单独评估高权限风险，不与 OAuth 任务混为一谈。豆包个人网页/桌面账号保持 BLOCKED/UNKNOWN。
+P0.5-A（本设计） → P0.5-B1（Mock Vault 本机安全原型） → P0.5-B2（独立安全审查） → P0.5-B3（负责人单独授权后实现默认关闭的 CRH 基础管理 API） → P0.5-C（另行授权的首个供应商适配器） → P0.5-D（另行授权的单功能试点）。B1/B2 任一未通过即停止；不得跳过安全门槛。WorkBuddy Open API OAuth 与 Local Assistant 应在官方 public-client/PKCE 或安全后端授权问题解决后另立子任务；WorkBuddy CLI Beta 应单独评估高权限风险，不与 OAuth 任务混为一谈。豆包个人网页/桌面账号保持 BLOCKED/UNKNOWN。
 
 ## 3. 文件级零回归红线
 
@@ -72,7 +106,9 @@ P0.5-B/C/D 默认不修改：
 
 ## 5. 每阶段交付物
 
-- B：架构实现说明、Vault ADR、资源/额度/任务契约、独立测试报告、零回归差异报告、UNKNOWN 清单。
+- B1：Mock Vault 本机安全原型说明、虚构凭据说明、完整正向/负向测试证据。
+- B2：独立安全审查报告、关键测试全通过证明、问题修复与复测证据。
+- B3：独立 CRH 管理 API 说明、默认 feature flag 关闭证明、隔离/零回归测试报告、UNKNOWN 清单。
 - C：供应商证据索引、provider adapter 契约、模型版本目录证据、额度未知策略、mock 测试报告。
 - D：单功能 UI/调用边界说明、用户确认文案、owner 审计报告、端到端隔离报告、回滚说明。
 
