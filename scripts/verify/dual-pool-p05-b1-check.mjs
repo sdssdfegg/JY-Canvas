@@ -32,7 +32,7 @@ async function request(port, path, {
   method = "GET", host = `127.0.0.1:${port}`, origin = `http://127.0.0.1:${port}`,
   fetchSite = "same-origin", cookie = "", csrf = "", body
 } = {}) {
-  const headers = { host, origin, "sec-fetch-site": fetchSite, "sec-fetch-mode": "cors" };
+  const headers = { host, origin, "sec-fetch-site": fetchSite, "sec-fetch-mode": "cors", connection: "close" };
   if (cookie) headers.cookie = cookie;
   if (csrf) headers["x-csrf-token"] = csrf;
   if (body !== undefined) headers["content-type"] = "application/json";
