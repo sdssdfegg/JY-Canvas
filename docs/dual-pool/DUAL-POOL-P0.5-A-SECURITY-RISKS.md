@@ -110,6 +110,10 @@
 | S8 | 删除账号后 Vault 清理失败 | High | UNKNOWN | cleanup_pending 状态与重试清理 |
 | S9 | WorkBuddy CLI HTTP API 暴露高权限执行能力 | Critical | Beta；部署威胁模型待核验 | loopback-only、认证必开、命令/路径白名单、用户确认 |
 | S10 | 客户资源超时后重复扣费 | High | 可设计防护 | needs_confirm、查询供应商任务、人工重试 |
+| S11 | DNS Rebinding / 恶意 Host 指向 loopback | Critical | CRH 管理 API 尚未实现 | 精确 Host/Origin allowlist、socket/解析地址一致性校验、负向原型测试 |
+| S12 | 将 localhost 误当作身份认证 | Critical | 当前服务绑定 127.0.0.1，但不构成认证 | 独立本机会话、CSRF nonce、Fetch Metadata；loopback 不替代授权 |
+| S13 | 端口 fallback 后可信 Origin 错配 | High | 当前服务会递增尝试端口 | 启动时绑定实际端口和 origin；端口变更后重新建立会话/校验 |
+| S14 | CORS 配置被误当作 CSRF 防护 | High | 尚未验证未来 CRH 管理 API | 不反射任意 Origin；Host/Origin、会话和 CSRF 多层校验 |
 
 ## 9. UNKNOWN 清单
 
@@ -121,12 +125,9 @@
 6. WorkBuddy CLI Beta 的 auth token 生命周期、默认 bind address 与版本兼容矩阵需实际本地无凭据验证。
 7. 当前 Windows Node 服务是否始终以交互登录用户身份运行，需在实际安装/启动方式确认。
 8. 供应商数据保留/审计要求与客户账号删除后的法定保留期限需产品/法务确认。
+9. 现有服务绑定 127.0.0.1，但未来 CRH 管理 API 的 Host/Origin/CSRF/会话保护尚未实现或验证。
+10. DNS Rebinding 防护及端口 fallback 场景下可信 origin 绑定尚待 P0.5-B 原型验证。
 
-
-| S11 | DNS Rebinding / 恶意 Host 指向 loopback | Critical | CRH 管理 API 尚未实现 | 精确 Host/Origin allowlist、socket/解析地址一致性校验、负向原型测试 |
-| S12 | 将 localhost 误当作身份认证 | Critical | 当前服务绑定 127.0.0.1，但不构成认证 | 独立本机会话、CSRF nonce、Fetch Metadata；loopback 不替代授权 |
-| S13 | 端口 fallback 后可信 Origin 错配 | High | 当前服务会递增尝试端口 | 启动时绑定实际端口和 origin；端口变更后重新建立会话/校验 |
-| S14 | CORS 配置被误当作 CSRF 防护 | High | 尚未验证未来 CRH 管理 API | 不反射任意 Origin；Host/Origin、会话和 CSRF 多层校验 |
 
 ## R1 本机安全补充：loopback 不是认证
 
