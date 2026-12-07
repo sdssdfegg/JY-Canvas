@@ -24,7 +24,7 @@
 
 V207 约束的是智能执行层，不允许再造一套并行的通用模型调用/渠道/KEY/网关底座。CRH 则是客户资源所有权与账号管理域。两者可以通过显式执行许可协作，但不共享内部职责：
 - V207 Agent/Tool 负责理解意图与受控调用；
-- CRH 负责登记客户资源、核验能力/额度、签发指定 owner 的执行许可；
+- CRH 只负责登记 customer 资源、核验客户能力/额度、签发 customer-only ExecutionGrant；
 - 单个业务功能适配器负责将任务交给许可指定的 provider；
 - 现有画板请求仍走既有适配与计费链路。
 
@@ -51,7 +51,7 @@ V207 约束的是智能执行层，不允许再造一套并行的通用模型调
 执行前必须生成资源选择摘要：
 resourceOwner / providerId / accountId / resourceId / logicalModelId / providerModelId / modelVersion / quotaPoolId / pricing.state / availability.state / capability evidence / userConfirmationId。
 
-服务端重新读取资源注册表与能力/额度状态，拒绝客户端伪造 owner 或 resourceId。成功后签发短时、单次、绑定任务的 ExecutionGrant。Grant 至少绑定 owner、账号、资源、模型版本、额度池、任务 ID、功能 ID、参数摘要和过期时间。
+用户选择 customer 后，CRH 服务端重新读取 customer 资源注册表与能力/额度状态，拒绝客户端伪造 owner 或 resourceId；仅在校验成功时签发短时、单次、绑定任务的 customer-only ExecutionGrant。Grant 至少绑定 owner=customer、账号、资源、模型版本、客户额度池、任务 ID、功能 ID、参数摘要和过期时间。用户选择 canvas 时完全不调用 CRH，改由现有画板资源系统及计费门禁处理。
 
 规则：
 1. 用户选择 customer：仅 customer 资源执行；不满足能力、授权或额度前置条件时 fail closed。

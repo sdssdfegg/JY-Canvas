@@ -123,6 +123,11 @@
 8. 供应商数据保留/审计要求与客户账号删除后的法定保留期限需产品/法务确认。
 
 
+| S11 | DNS Rebinding / 恶意 Host 指向 loopback | Critical | CRH 管理 API 尚未实现 | 精确 Host/Origin allowlist、socket/解析地址一致性校验、负向原型测试 |
+| S12 | 将 localhost 误当作身份认证 | Critical | 当前服务绑定 127.0.0.1，但不构成认证 | 独立本机会话、CSRF nonce、Fetch Metadata；loopback 不替代授权 |
+| S13 | 端口 fallback 后可信 Origin 错配 | High | 当前服务会递增尝试端口 | 启动时绑定实际端口和 origin；端口变更后重新建立会话/校验 |
+| S14 | CORS 配置被误当作 CSRF 防护 | High | 尚未验证未来 CRH 管理 API | 不反射任意 Origin；Host/Origin、会话和 CSRF 多层校验 |
+
 ## R1 本机安全补充：loopback 不是认证
 
 ### 已核验的现有监听代码
