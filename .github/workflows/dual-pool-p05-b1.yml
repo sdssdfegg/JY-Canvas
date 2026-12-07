@@ -54,7 +54,7 @@ jobs:
           import { execFileSync } from 'node:child_process';
           import assert from 'node:assert/strict';
           const base = 'b369ae81337034e08a0615dec20d5678f8032489';
-          const files = execFileSync('git', ['diff', '--name-only', base, 'HEAD'], { encoding: 'utf8' }).trim().split('\\n').filter(Boolean).sort();
+          const files = execFileSync('git', ['diff', '--name-only', base, 'HEAD'], { encoding: 'utf8' }).trim().split(/\r?\n/).filter(Boolean).sort();
           const expected = [
             '.github/workflows/dual-pool-p05-b1.yml',
             'docs/dual-pool/DUAL-POOL-P0.5-B1-PROTOTYPE.md',
@@ -66,9 +66,9 @@ jobs:
           const diff = execFileSync('git', ['diff', '--unified=0', base, 'HEAD', '--', '.',
             ':!scripts/verify/dual-pool-p05-b1-check.mjs'], { encoding: 'utf8' });
           const secretPatterns = [
-            /\\b(?:sk|rk|pk)-[A-Za-z0-9]{24,}\\b/,
-            /\\bgh[pousr]_[A-Za-z0-9]{30,}\\b/,
-            /\\bBearer\\s+[A-Za-z0-9._~+/=-]{24,}/i
+            /\b(?:sk|rk|pk)-[A-Za-z0-9]{24,}\b/,
+            /\bgh[pousr]_[A-Za-z0-9]{30,}\b/,
+            /\bBearer\s+[A-Za-z0-9._~+/=-]{24,}/i
           ];
           for (const pattern of secretPatterns) assert.equal(pattern.test(diff), false, `Secret-like value detected: ${pattern}`);
           const evidence = fs.readFileSync('b1-evidence/b1-test-run.log', 'utf8');
