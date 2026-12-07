@@ -29,8 +29,9 @@ jobs:
           node-version: 22
       - name: Run isolated B1 security tests
         run: |
-          mkdir -p .b1-evidence
-          timeout 120s node scripts/verify/dual-pool-p05-b1-check.mjs | tee .b1-evidence/b1-test-run.log
+          set -o pipefail
+          mkdir -p b1-evidence
+          timeout 120s node scripts/verify/dual-pool-p05-b1-check.mjs | tee b1-evidence/b1-test-run.log
       - name: Verify no production wiring or dependency changes
         run: |
           node --input-type=module <<'NODE'
@@ -49,6 +50,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dual-pool-p05-b1-evidence
-          path: .b1-evidence/
+          path: b1-evidence/
           if-no-files-found: warn
           retention-days: 30
