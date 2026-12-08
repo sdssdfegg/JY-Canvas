@@ -36,7 +36,10 @@ jobs:
           dotnet-version: "8.0.x"
 
       - name: Build independent verifier
-        run: dotnet publish experiments/dual-pool-w0-webauthn/verify/w0_verify.csproj -c Release -r win-x64 --self-contained false -o build/w0-verifier
+        run: dotnet publish experiments/dual-pool-w0-webauthn/verify/w0_verify.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o build/w0-verifier
+
+      - name: Native API smoke test (no Hello interaction)
+        run: build/w0-native/Release/w0_native_probe.exe --info
 
       - name: Assemble artifact
         shell: pwsh
