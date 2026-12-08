@@ -157,9 +157,12 @@ int main(int argc,char**argv) {
         HRESULT hr=WebAuthNAuthenticatorMakeCredential(owner,&rpInfo,&userInfo,&params,&regClient,&make,&att);
         Check(hr,"WebAuthNAuthenticatorMakeCredential");
         std::cout<<"Registration HRESULT=0x0 (S_OK)\n";
-        if(!att||!att->pbAttestationObject||!att->cbAttestationObject)
-            throw std::runtime_error("registration returned an empty attestation object");
+        if(!att||!att->pbAttestationObject||!att->cbAttestationObject||
+           !att->pbCredentialId||!att->cbCredentialId)
+            throw std::runtime_error("registration returned incomplete attestation or credential ID");
+        std::vector<BYTE> registeredCredentialId(att->pbCredentialId,att->pbCredentialId+att->cbCredentialId);
         Write(out/"attestationObject.bin",att->pbAttestationObject,att->cbAttestationObject);
+        Write(out/"registeredCredentialId.bin",registeredCredentialId.data(),registeredCredentialId.size());
         WriteText(out/"registration-clientData.json",regJson);
         WriteText(out/"registration-challenge.txt",B64Url(regChallenge));
         WebAuthNFreeCredentialAttestation(att); att=nullptr;
@@ -173,8 +176,17 @@ int main(int argc,char**argv) {
         authClient.pbClientDataJSON=reinterpret_cast<PBYTE>(const_cast<char*>(authJson.data()));
         authClient.pwszHashAlgId=WEBAUTHN_HASH_ALGORITHM_SHA_256;
 
+        WEBAUTHN_CREDENTIAL allowCredential{};
+        allowCredential.dwVersion=WEBAUTHN_CREDENTIAL_CURRENT_VERSION;
+        allowCredential.cbId=static_cast<DWORD>(registeredCredentialId.size());
+        allowCredential.pbId=registeredCredentialId.data();
+        allowCredential.pwszCredentialType=WEBAUTHN_CREDENTIAL_TYPE_PUBLIC_KEY;
+        WEBAUTHN_CREDENTIALS allowList{};
+        allowList.cCredentials=1; allowList.pCredentials=&allowCredential;
+
         WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS get{};
         get.dwVersion=WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS_VERSION_1;
+        get.CredentialList=allowList;
         get.dwTimeoutMilliseconds=120000;
         get.dwAuthenticatorAttachment=WEBAUTHN_AUTHENTICATOR_ATTACHMENT_PLATFORM;
         get.dwUserVerificationRequirement=WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED;
