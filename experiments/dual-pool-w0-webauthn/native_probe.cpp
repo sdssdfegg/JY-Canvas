@@ -9,7 +9,8 @@
 #include <string>
 #include <vector>
 #include <sstream>
-#include <iomanip>\n#include <cstdio>
+#include <iomanip>
+#include <cstdio>
 
 #pragma comment(lib, "bcrypt.lib")
 
