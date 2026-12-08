@@ -381,3 +381,25 @@ Windows Runner 的 `--info` 只证明构建产物可在 Runner 上启动并调�
 执行过程中曾有一次 GitHub 文件更新请求遗漏目标分支参数，导致一个临时 `native_probe.cpp` 提交短暂出现在 `main`。发现后立即删除该文件，并通过带 expected-head 校验的 ref 回退，将 `main` 恢复到本任务指定基线 `70d4bf2e9f4eb0db6236a19396ca05a402fda2d5`。
 
 最终复核结果：`main` 与该基线完全 identical（ahead 0 / behind 0），正式工作仅保留在本 PoC 分支。该过程属于一次已纠正的操作边界偏差，必须如实记录；不能描述为执行期间 main 从未发生过短暂 ref 变化。
+
+
+### 15.5 最终工具包构建（包含修订后的负向测试与指南）
+
+为确保最终工具包包含修订后的真实 clientData 篡改测试和修正后的 PowerShell 指南，已再次在 Windows Runner 构建：
+
+- Workflow Run：48071741600
+- Job：147496084069
+- Head SHA：`023406953d03ad74d0e30a651d73420b23b32504`
+- C++ native probe build：SUCCESS
+- .NET independent verifier publish：SUCCESS
+- native `--info` smoke test：SUCCESS
+- Artifact assembly / upload：SUCCESS
+- Artifact ID：16173865475
+- Artifact：`dual-pool-w0-windows-tools`
+- SHA-256：`210f635cfcc63f8d7ffd4974ef5c1a4c2a970201e9447a8f0c412a1d38c9d524`
+- Run URL：https://github.com/sdssdfegg/JY-Canvas/actions/runs/48071741600
+- Artifact 保留至：2027-01-07
+
+独立验签器的 challenge / Origin 负向测试现为实际修改签名覆盖的 clientDataJSON 字节后再验证，不再仅通过修改 verifier 的期望值模拟篡改。RP ID 负向测试通过改变 verifier 的独立预期 RP ID 检查 rpIdHash 不匹配。
+
+注意：上述 Windows Runner 测试仍未触发 Hello 用户交互。真实 credential、assertion、UP/UV、签名和 RP/Origin 矩阵仍须在负责人 Windows 11 设备完成。
