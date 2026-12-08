@@ -152,8 +152,9 @@ int main(int argc,char**argv) {
         make.dwUserVerificationRequirement=WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED;
         make.dwAttestationConveyancePreference=WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE;
 
+        HWND owner=GetConsoleWindow();
         PWEBAUTHN_CREDENTIAL_ATTESTATION att=nullptr;
-        HRESULT hr=WebAuthNAuthenticatorMakeCredential(nullptr,&rpInfo,&userInfo,&params,&regClient,&make,&att);
+        HRESULT hr=WebAuthNAuthenticatorMakeCredential(owner,&rpInfo,&userInfo,&params,&regClient,&make,&att);
         Check(hr,"WebAuthNAuthenticatorMakeCredential");
         std::cout<<"Registration HRESULT=0x0 (S_OK)\n";
         if(!att||!att->pbAttestationObject||!att->cbAttestationObject)
@@ -180,7 +181,7 @@ int main(int argc,char**argv) {
 
         std::cout<<"GetAssertion: PLATFORM + UV REQUIRED. Complete or cancel the Windows system prompt.\n";
         PWEBAUTHN_ASSERTION assertion=nullptr;
-        hr=WebAuthNAuthenticatorGetAssertion(nullptr,wrp.c_str(),&authClient,&get,&assertion);
+        hr=WebAuthNAuthenticatorGetAssertion(owner,wrp.c_str(),&authClient,&get,&assertion);
         Check(hr,"WebAuthNAuthenticatorGetAssertion");
         std::cout<<"Assertion HRESULT=0x0 (S_OK)\n";
         if(!assertion||!assertion->pbAuthenticatorData||!assertion->cbAuthenticatorData||
