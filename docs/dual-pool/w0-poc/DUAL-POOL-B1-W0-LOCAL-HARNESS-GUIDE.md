@@ -115,13 +115,13 @@ Stop-Transcript
 
 记录每轮 MakeCredential / GetAssertion 的 HRESULT、是否出现 Hello UI、是否返回 assertion。不要把标准浏览器的 localhost 特例直接写成 Win32 native API 结果。
 
-### 6.3 Host / RP ID 不匹配
+### 6.3 Origin Host / RP ID 不匹配
 
 ```powershell
 .\w0_native_probe.exe --rp localhost --origin http://127.0.0.1 --out evidence\host-rp-mismatch
 ```
 
-独立验签时，按服务端预期 Origin 传入固定的 `http://localhost`，RP ID 传入 `localhost`。如果 API 返回的签名 clientData Origin 是 `http://127.0.0.1`，验证器应拒绝 Origin 不匹配。
+此 PoC 不启动 HTTP listener，因此没有真实 HTTP Host header；本项验证的是 native API 的 Origin host 与 RP ID 字符串是否匹配。独立验签时，按服务端预期 Origin 传入固定的 `http://localhost`，RP ID 传入 `localhost`。如果 API 返回的签名 clientData Origin 是 `http://127.0.0.1`，验证器应拒绝 Origin 不匹配。真实 socket Host / Host header 校验仍需在后续独立 loopback server 实验中完成。
 
 ### 6.4 伪造 Origin
 
