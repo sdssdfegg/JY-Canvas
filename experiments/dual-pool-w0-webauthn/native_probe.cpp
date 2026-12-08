@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 #include <sstream>
-#include <iomanip>
+#include <iomanip>\n#include <cstdio>
 
 #pragma comment(lib, "webauthn.lib")
 #pragma comment(lib, "bcrypt.lib")
