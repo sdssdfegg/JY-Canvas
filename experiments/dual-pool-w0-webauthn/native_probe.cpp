@@ -96,7 +96,7 @@ int main(int argc,char**argv) {
         WEBAUTHN_COSE_CREDENTIAL_PARAMETER param{};
         param.dwVersion=WEBAUTHN_COSE_CREDENTIAL_PARAMETER_CURRENT_VERSION;
         param.pwszCredentialType=WEBAUTHN_CREDENTIAL_TYPE_PUBLIC_KEY;
-        param.lAlg=WEBAUTHN_COSE算法_ECDSA_P256_WITH_SHA256;
+        param.lAlg=WEBAUTHN_COSE_ALGORITHM_ECDSA_P256_WITH_SHA256;
         WEBAUTHN_COSE_CREDENTIAL_PARAMETERS params{};
         params.cCredentialParameters=1; params.pCredentialParameters=&param;
         WEBAUTHN_CLIENT_DATA regClient{};
