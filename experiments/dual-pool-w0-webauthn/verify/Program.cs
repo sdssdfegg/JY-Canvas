@@ -71,10 +71,10 @@ class Program {
     }
     static bool Test(string name,Func<bool> f){bool ok=false;try{ok=f();}catch{}Console.WriteLine($"{name}: {(ok?"PASS":"FAIL")}");return ok;}
     static int Main(string[] a){
-        if(a.Length<1){Console.WriteLine("Usage: w0_verify.exe <evidence-directory>");return 2;}
+        if(a.Length<4){Console.WriteLine("Usage: w0_verify.exe <evidence-directory> <trusted-challenge-base64url> <trusted-origin> <trusted-rp-id>");return 2;}
         try{
             string d=a[0];byte[] att=Read(d,"attestationObject.bin"), client=Read(d,"assertion-clientData.json"), auth=Read(d,"authenticatorData.bin"), sig=Read(d,"signature.bin"), cred=Read(d,"credentialId.bin");
-            string challenge=Txt(d,"expected-challenge.txt"),origin=Txt(d,"expected-origin.txt"),rp=Txt(d,"expected-rp-id.txt");
+            string challenge=a[1],origin=a[2],rp=a[3];
             var pub=PublicFromAttestation(att);
             Func<byte[],byte[],byte[],byte[],byte[],string,string,string,bool> v=(cl,au,si,ci,ri,ch,ori,rpi)=>Verify(cl,au,si,ci,ri,pub.x,pub.y,ch,ori,rpi);
             bool good=v(client,auth,sig,cred,pub.cred,challenge,origin,rp);
@@ -94,7 +94,7 @@ class Program {
             byte[] badCred=(byte[])cred.Clone();badCred[0]^=1;
             if(Test("Different credential ID rejected",()=>!v(client,auth,sig,badCred,pub.cred,challenge,origin,rp)))failed++;
             Console.WriteLine($"Tamper tests rejected: {7-failed}/7");
-            Console.WriteLine("Note: this verifier checks signed clientData Origin equality, not whether a native caller truthfully sourced that Origin.");
+            Console.WriteLine("Trust inputs were supplied independently on the verifier command line; observed-origin/rp metadata files are not trusted.");\n            Console.WriteLine("This verifies signed Origin equality, not whether the native caller truthfully sourced that Origin.");
             return failed==0?0:4;
         }catch(Exception e){Console.Error.WriteLine("VERIFY ERROR: "+e.Message);return 5;}
     }
