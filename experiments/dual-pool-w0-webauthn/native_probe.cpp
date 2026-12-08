@@ -38,8 +38,8 @@ static void WriteText(const std::filesystem::path& p,const std::string& s) {
 static std::string WideToUtf8(PCWSTR w) {
     if(!w)return {};
     int n=WideCharToMultiByte(CP_UTF8,0,w,-1,nullptr,0,nullptr,nullptr);
-    std::string s(n? n-1:0,'\0');
-    if(n>1) WideCharToMultiByte(CP_UTF8,0,w,-1,s.data(),n,nullptr,nullptr);
+    std::string s(n? n:0,'\0');
+    if(n>1) { WideCharToMultiByte(CP_UTF8,0,w,-1,s.data(),n,nullptr,nullptr); s.pop_back(); }
     return s;
 }
 static std::string HrName(HRESULT hr) {
@@ -48,9 +48,21 @@ static std::string HrName(HRESULT hr) {
     if(p)o<<" ("<<WideToUtf8(p)<<")";
     return o.str();
 }
+static std::string EscapeJson(const std::string& v) {
+    std::string o;
+    for(unsigned char c:v) {
+        if(c=='\\'||c=='"'){o.push_back('\\');o.push_back(static_cast<char>(c));}
+        else if(c=='\n')o+="\\n";
+        else if(c=='\r')o+="\\r";
+        else if(c=='\t')o+="\\t";
+        else if(c<0x20) { char b[7]; std::snprintf(b,sizeof(b),"\\u%04x",c); o+=b; }
+        else o.push_back(static_cast<char>(c));
+    }
+    return o;
+}
 static std::string Json(const std::string& challenge,const std::string& origin,const char* type) {
     return std::string("{\"type\":\"")+type+"\",\"challenge\":\""+challenge+
-        "\",\"origin\":\""+origin+"\",\"crossOrigin\":false}";
+        "\",\"origin\":\""+EscapeJson(origin)+"\",\"crossOrigin\":false}";
 }
 static std::string GetArg(int argc,char**argv,const std::string& key,const std::string& fallback) {
     for(int i=1;i+1<argc;i++) if(argv[i]==key)return argv[i+1];
