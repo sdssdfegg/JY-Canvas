@@ -11,7 +11,6 @@
 #include <sstream>
 #include <iomanip>\n#include <cstdio>
 
-#pragma comment(lib, "webauthn.lib")
 #pragma comment(lib, "bcrypt.lib")
 
 static std::vector<BYTE> RandomBytes(ULONG n) {
