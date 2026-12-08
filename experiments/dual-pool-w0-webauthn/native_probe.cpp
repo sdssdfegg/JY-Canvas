@@ -143,7 +143,7 @@ int main(int argc,char**argv) {
         regClient.dwVersion=WEBAUTHN_CLIENT_DATA_CURRENT_VERSION;
         regClient.cbClientDataJSON=static_cast<DWORD>(regJson.size());
         regClient.pbClientDataJSON=reinterpret_cast<PBYTE>(const_cast<char*>(regJson.data()));
-        regClient.dwHashAlgId=WEBAUTHN_HASH_ALGORITHM_SHA_256;
+        regClient.pwszHashAlgId=WEBAUTHN_HASH_ALGORITHM_SHA_256;
 
         WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS make{};
         make.dwVersion=WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS_VERSION_1;
@@ -171,7 +171,7 @@ int main(int argc,char**argv) {
         authClient.dwVersion=WEBAUTHN_CLIENT_DATA_CURRENT_VERSION;
         authClient.cbClientDataJSON=static_cast<DWORD>(authJson.size());
         authClient.pbClientDataJSON=reinterpret_cast<PBYTE>(const_cast<char*>(authJson.data()));
-        authClient.dwHashAlgId=WEBAUTHN_HASH_ALGORITHM_SHA_256;
+        authClient.pwszHashAlgId=WEBAUTHN_HASH_ALGORITHM_SHA_256;
 
         WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS get{};
         get.dwVersion=WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS_VERSION_1;
