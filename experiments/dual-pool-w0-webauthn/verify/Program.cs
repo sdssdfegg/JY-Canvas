@@ -82,8 +82,11 @@ class Program {
             if(!good)return 3;
             int failed=0;
             byte[] badChallenge=B64(challenge);badChallenge[0]^=1;string bc=Convert.ToBase64String(badChallenge).TrimEnd('=').Replace('+','-').Replace('/','_');
-            if(Test("Tamper challenge rejected",()=>!v(client,auth,sig,cred,pub.cred,bc,origin,rp)))failed++;
-            if(Test("Tamper expected Origin rejected",()=>!v(client,auth,sig,cred,pub.cred,challenge,origin+"-tampered",rp)))failed++;
+            string clientText=Encoding.UTF8.GetString(client);
+            byte[] badChallengeClient=Encoding.UTF8.GetBytes(clientText.Replace("\\\"challenge\\\":\\\""+challenge+"\\\"","\\\"challenge\\\":\\\""+bc+"\\\""));
+            if(Test("Tamper clientData challenge rejected",()=>!v(badChallengeClient,auth,sig,cred,pub.cred,challenge,origin,rp)))failed++;
+            byte[] badOriginClient=Encoding.UTF8.GetBytes(clientText.Replace("\\\"origin\\\":"+JsonSerializer.Serialize(origin),"\\\"origin\\\":"+JsonSerializer.Serialize(origin+"-tampered")));
+            if(Test("Tamper clientData Origin rejected",()=>!v(badOriginClient,auth,sig,cred,pub.cred,challenge,origin,rp)))failed++;
             if(Test("Tamper expected RP ID rejected",()=>!v(client,auth,sig,cred,pub.cred,challenge,origin,rp+"-tampered")))failed++;
             byte[] badAuth=(byte[])auth.Clone();badAuth[10]^=1;
             if(Test("Tamper authenticatorData rejected",()=>!v(client,badAuth,sig,cred,pub.cred,challenge,origin,rp)))failed++;
