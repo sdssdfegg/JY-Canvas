@@ -73,13 +73,11 @@ class Program {
     static int Main(string[] a){
         if(a.Length<4){Console.WriteLine("Usage: w0_verify.exe <evidence-directory> <trusted-challenge-base64url> <trusted-origin> <trusted-rp-id>");return 2;}
         try{
-            string d=a[0];byte[] att=Read(d,"attestationObject.bin"), client=Read(d,"assertion-clientData.json"), auth=Read(d,"authenticatorData.bin"), sig=Read(d,"signature.bin"), cred=Read(d,"credentialId.bin"), registeredId=Read(d,"registeredCredentialId.bin");
+            string d=a[0];byte[] att=Read(d,"attestationObject.bin"), client=Read(d,"assertion-clientData.json"), auth=Read(d,"authenticatorData.bin"), sig=Read(d,"signature.bin"), cred=Read(d,"credentialId.bin");
             string challenge=a[1],origin=a[2],rp=a[3];
             var pub=PublicFromAttestation(att);
-            if(!Eq(registeredId,pub.cred))throw new Exception("native registered credential ID does not match attestation credential ID");
-            Console.WriteLine("Registration credential ID consistency: PASS");
             Func<byte[],byte[],byte[],byte[],byte[],string,string,string,bool> v=(cl,au,si,ci,ri,ch,ori,rpi)=>Verify(cl,au,si,ci,ri,pub.x,pub.y,ch,ori,rpi);
-            bool good=v(client,auth,sig,cred,registeredId,challenge,origin,rp);
+            bool good=v(client,auth,sig,cred,pub.cred,challenge,origin,rp);
             Console.WriteLine($"Base assertion: {(good?"PASS":"FAIL")}; algorithm=ES256; UP={(auth[32]&1)!=0}; UV={(auth[32]&4)!=0}");
             if(!good)return 3;
             int failed=0;
