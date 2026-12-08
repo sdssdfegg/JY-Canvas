@@ -56,3 +56,5 @@ jobs:
           path: build/w0-artifact/
           if-no-files-found: error
           retention-days: 30
+
+# W0 harness revision: rebuild the current isolated probe and verifier sources.
