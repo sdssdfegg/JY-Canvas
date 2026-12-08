@@ -55,7 +55,7 @@ Stop-Transcript
 
 1. 工具会先调用 Windows WebAuthn MakeCredential，要求 PLATFORM + UV REQUIRED。
 2. 按 Windows Hello 系统界面提示完成 PIN、指纹或人脸验证。
-3. 注册成功后，工具会继续调用 GetAssertion，再次要求 PLATFORM + UV REQUIRED。
+3. 注册成功后，工具会继续调用 GetAssertion，再次要求 PLATFORM + UV REQUIRED，并通过 allow-credential list 限定为本轮刚注册的 credential，避免误选同一 RP 下的旧测试凭据。
 4. 再次按系统界面完成用户验证。
 5. 用户取消任何一个系统对话框，或 API 返回失败，均视为该轮失败；工具不会降级到跨平台认证器。
 6. 控制台输出 Assertion challenge。请完整复制该字符串。
@@ -165,7 +165,7 @@ Stop-Transcript
 - `authenticatorData.bin`：认证数据。
 - `assertion-clientData.json`：断言 clientData。
 - `signature.bin`：签名。
-- `credentialId.bin`：credential ID。
+- `credentialId.bin`：assertion 返回的 credential ID。\n- `registeredCredentialId.bin`：本轮注册得到的 credential ID，GetAssertion allowlist 只允许此 ID。
 - `requested-origin.txt` / `requested-rp-id.txt`：本次 probe 的输入记录。
 - `challenge-for-operator.txt`：便于核对的 challenge 副本。
 
