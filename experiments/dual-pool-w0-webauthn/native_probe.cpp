@@ -123,7 +123,7 @@ int main(int argc,char**argv) {
         make.dwAttestationConveyancePreference=WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE;
         PWEBAUTHN_CREDENTIAL_ATTESTATION att=nullptr;
         HRESULT hr=WebAuthNAuthenticatorMakeCredential(nullptr,&rpInfo,&userInfo,&params,&regClient,&make,&att);
-        Check(hr,"WebAuthNAuthenticatorMakeCredential");
+        if(FAILED(hr)) { std::cerr<<"Registration "<<HrName(hr)<<"\\n"; Check(hr,"WebAuthNAuthenticatorMakeCredential"); }\n        std::cout<<"Registration HRESULT=0x0 (S_OK)\\n";
         if(!att||!att->pbAttestationObject||!att->cbAttestationObject) throw std::runtime_error("empty attestation object");
         Write(out/"attestationObject.bin",att->pbAttestationObject,att->cbAttestationObject);
         Write(out/"registration-clientData.json",reinterpret_cast<const BYTE*>(regJson.data()),regJson.size());
@@ -145,7 +145,7 @@ int main(int argc,char**argv) {
         get.dwUserVerificationRequirement=WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED;
         PWEBAUTHN_ASSERTION assertion=nullptr;
         hr=WebAuthNAuthenticatorGetAssertion(nullptr,wrp.c_str(),&authClient,&get,&assertion);
-        Check(hr,"WebAuthNAuthenticatorGetAssertion");
+        if(FAILED(hr)) { std::cerr<<"Assertion "<<HrName(hr)<<"\\n"; Check(hr,"WebAuthNAuthenticatorGetAssertion"); }\n        std::cout<<"Assertion HRESULT=0x0 (S_OK)\\n";
         if(!assertion||!assertion->pbAuthenticatorData||!assertion->cbAuthenticatorData||
            !assertion->pbSignature||!assertion->cbSignature||!assertion->Credential.pbId||
            !assertion->Credential.cbId) throw std::runtime_error("assertion missing required fields");
