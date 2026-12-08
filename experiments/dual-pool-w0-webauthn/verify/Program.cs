@@ -94,7 +94,8 @@ class Program {
             byte[] badCred=(byte[])cred.Clone();badCred[0]^=1;
             if(Test("Different credential ID rejected",()=>!v(client,auth,sig,badCred,pub.cred,challenge,origin,rp)))failed++;
             Console.WriteLine($"Tamper tests rejected: {7-failed}/7");
-            Console.WriteLine("Trust inputs were supplied independently on the verifier command line; observed-origin/rp metadata files are not trusted.");\n            Console.WriteLine("This verifies signed Origin equality, not whether the native caller truthfully sourced that Origin.");
+            Console.WriteLine("Trust inputs were supplied independently on the verifier command line; observed-origin/rp metadata files are not trusted.");
+            Console.WriteLine("This verifies signed Origin equality, not whether the native caller truthfully sourced that Origin.");
             return failed==0?0:4;
         }catch(Exception e){Console.Error.WriteLine("VERIFY ERROR: "+e.Message);return 5;}
     }
