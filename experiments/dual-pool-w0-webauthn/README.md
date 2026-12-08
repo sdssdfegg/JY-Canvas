@@ -27,7 +27,7 @@ Complete the Windows Hello UI. Copy the one-time challenge printed by the native
 .\w0_verify.exe evidence\localhost PASTE_CHALLENGE_FROM_CONSOLE http://localhost localhost
 ```
 
-The verifier cross-checks the native exported registered credential ID against the ID parsed from the attestation object. It does not trust the observed Origin/RP metadata files written by the probe. The challenge must be copied from the console output. It verifies the signature over authenticatorData || SHA-256(clientDataJSON), checks RP ID hash, type, challenge, Origin, UP/UV, and credential ID, and then rejects seven modified variants.
+The verifier does not trust the observed Origin/RP metadata files written by the probe. The challenge must be copied from the console output. It verifies the signature over authenticatorData || SHA-256(clientDataJSON), checks RP ID hash, type, challenge, Origin, UP/UV, and credential ID, and then rejects seven modified variants.
 
 ## RP ID / Origin matrix
 
