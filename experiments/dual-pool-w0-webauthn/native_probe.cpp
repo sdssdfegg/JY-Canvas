@@ -78,7 +78,7 @@ int main(int argc,char**argv) {
         std::filesystem::create_directories(out);
         if(rp.empty()||origin.empty()) throw std::runtime_error("RP ID and Origin must not be empty");
         const int wn=MultiByteToWideChar(CP_UTF8,0,rp.c_str(),-1,nullptr,0);
-        std::wstring wrp(wn?wn-1:0,L'\0'); if(wn>1)MultiByteToWideChar(CP_UTF8,0,rp.c_str(),-1,wrp.data(),wn);
+        std::wstring wrp(wn?wn:0,L'\0'); if(wn>1) { MultiByteToWideChar(CP_UTF8,0,rp.c_str(),-1,wrp.data(),wn); wrp.pop_back(); }
         RTL_OSVERSIONINFOW vi{}; vi.dwOSVersionInfoSize=sizeof(vi);
         using RtlGetVersionFn=LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
         auto rtl=reinterpret_cast<RtlGetVersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"RtlGetVersion"));
@@ -87,6 +87,7 @@ int main(int argc,char**argv) {
         std::cout<<"Windows version: "<<vi.dwMajorVersion<<"."<<vi.dwMinorVersion
                  <<" build "<<vi.dwBuildNumber<<"\nArchitecture code: "<<si.wProcessorArchitecture<<"\n";
         std::cout<<"WebAuthn API version: "<<WebAuthNGetApiVersionNumber()<<"\n";
+        for(int i=1;i<argc;i++) if(std::string(argv[i])=="--info") return 0;
         std::cout<<"RP ID: "<<rp<<"\nOrigin (caller-supplied clientData): "<<origin<<"\n";
         std::cout<<"IMPORTANT: Origin is caller-supplied in this native probe; this is not proof of trusted origin.\n";
         std::cout<<"A Windows Hello dialog may appear. Cancel must be treated as failure.\n";
@@ -123,7 +124,8 @@ int main(int argc,char**argv) {
         make.dwAttestationConveyancePreference=WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE;
         PWEBAUTHN_CREDENTIAL_ATTESTATION att=nullptr;
         HRESULT hr=WebAuthNAuthenticatorMakeCredential(nullptr,&rpInfo,&userInfo,&params,&regClient,&make,&att);
-        if(FAILED(hr)) { std::cerr<<"Registration "<<HrName(hr)<<"\\n"; Check(hr,"WebAuthNAuthenticatorMakeCredential"); }\n        std::cout<<"Registration HRESULT=0x0 (S_OK)\\n";
+        if(FAILED(hr)) { std::cerr<<"Registration "<<HrName(hr)<<"\\n"; if(FAILED(hr)) { std::cerr<<"Registration "<<HrName(hr)<<"\n"; Check(hr,"WebAuthNAuthenticatorMakeCredential"); }
+        std::cout<<"Registration HRESULT=0x0 (S_OK)\n"; }\n        std::cout<<"Registration HRESULT=0x0 (S_OK)\\n";
         if(!att||!att->pbAttestationObject||!att->cbAttestationObject) throw std::runtime_error("empty attestation object");
         Write(out/"attestationObject.bin",att->pbAttestationObject,att->cbAttestationObject);
         Write(out/"registration-clientData.json",reinterpret_cast<const BYTE*>(regJson.data()),regJson.size());
@@ -145,7 +147,8 @@ int main(int argc,char**argv) {
         get.dwUserVerificationRequirement=WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED;
         PWEBAUTHN_ASSERTION assertion=nullptr;
         hr=WebAuthNAuthenticatorGetAssertion(nullptr,wrp.c_str(),&authClient,&get,&assertion);
-        if(FAILED(hr)) { std::cerr<<"Assertion "<<HrName(hr)<<"\\n"; Check(hr,"WebAuthNAuthenticatorGetAssertion"); }\n        std::cout<<"Assertion HRESULT=0x0 (S_OK)\\n";
+        if(FAILED(hr)) { std::cerr<<"Assertion "<<HrName(hr)<<"\\n"; if(FAILED(hr)) { std::cerr<<"Assertion "<<HrName(hr)<<"\n"; Check(hr,"WebAuthNAuthenticatorGetAssertion"); }
+        std::cout<<"Assertion HRESULT=0x0 (S_OK)\n"; }\n        std::cout<<"Assertion HRESULT=0x0 (S_OK)\\n";
         if(!assertion||!assertion->pbAuthenticatorData||!assertion->cbAuthenticatorData||
            !assertion->pbSignature||!assertion->cbSignature||!assertion->Credential.pbId||
            !assertion->Credential.cbId) throw std::runtime_error("assertion missing required fields");
