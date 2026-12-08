@@ -374,3 +374,10 @@ Windows Runner 的 `--info` 只证明构建产物可在 Runner 上启动并调�
 - TPM 和设备环境记录。
 
 当前 W0 仍为 **PARTIAL / BLOCKED FOR FINAL VERIFICATION**，不得进入 W1。
+
+
+## 16. Git 边界纠正记录
+
+执行过程中曾有一次 GitHub 文件更新请求遗漏目标分支参数，导致一个临时 `native_probe.cpp` 提交短暂出现在 `main`。发现后立即删除该文件，并通过带 expected-head 校验的 ref 回退，将 `main` 恢复到本任务指定基线 `70d4bf2e9f4eb0db6236a19396ca05a402fda2d5`。
+
+最终复核结果：`main` 与该基线完全 identical（ahead 0 / behind 0），正式工作仅保留在本 PoC 分支。该过程属于一次已纠正的操作边界偏差，必须如实记录；不能描述为执行期间 main 从未发生过短暂 ref 变化。
