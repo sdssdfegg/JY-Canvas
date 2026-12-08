@@ -341,6 +341,7 @@ UV=1 表示用户验证已发生，不等同于“使用了生物识别”。若
 - Workflow Run：48071022960
 - Job：147493575795
 - Runner：Windows Server 2022，OS build 10.0.20348
+- Runner 原生探测输出：Windows 10.0 build 20348；架构代码 9（AMD64）；WebAuthn API version 2
 - Windows SDK：10.0.26100.0
 - MSVC：19.44.35230.0
 - CMake configure：SUCCESS
@@ -390,6 +391,7 @@ Windows Runner 的 `--info` 只证明构建产物可在 Runner 上启动并调�
 - Workflow Run：48071741600
 - Job：147496084069
 - Head SHA：`023406953d03ad74d0e30a651d73420b23b32504`
+- Runner 原生探测：Windows 10.0 build 20348；架构代码 9（AMD64）；WebAuthn API version 2
 - C++ native probe build：SUCCESS
 - .NET independent verifier publish：SUCCESS
 - native `--info` smoke test：SUCCESS
