@@ -405,3 +405,23 @@ Windows Runner 的 `--info` 只证明构建产物可在 Runner 上启动并调�
 独立验签器的 challenge / Origin 负向测试现为实际修改签名覆盖的 clientDataJSON 字节后再验证，不再仅通过修改 verifier 的期望值模拟篡改。RP ID 负向测试通过改变 verifier 的独立预期 RP ID 检查 rpIdHash 不匹配。
 
 注意：上述 Windows Runner 测试仍未触发 Hello 用户交互。真实 credential、assertion、UP/UV、签名和 RP/Origin 矩阵仍须在负责人 Windows 11 设备完成。
+
+
+### 15.6 最终原生程序凭据绑定修订
+
+原生程序现在从 `WEBAUTHN_CREDENTIAL_ATTESTATION.pbCredentialId` 取得本轮刚注册的 credential ID，并通过 `WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS.CredentialList` 将 GetAssertion 限定到该 credential。这样可避免同一 RP ID 下存在旧测试 credential 时误选其他凭据。该 ID 也作为 `registeredCredentialId.bin` 导出；独立验证器仍从 attestation object 自行解析注册 credential ID，并将 assertion 返回 ID 与之比较。
+
+此修订已由 Windows Runner 编译成功：
+
+- Workflow Run：48072359303
+- Job：147498264648
+- Head SHA：`6b7463cc21da0fe433a6d818217ca2595e4bbd55`
+- C++ native probe build：SUCCESS
+- .NET verifier publish：SUCCESS
+- native `--info` smoke：SUCCESS
+- Artifact：`dual-pool-w0-windows-tools`
+- Artifact ID：16172976425
+- SHA-256：`184506743aab3e6a4731760bae3e9e34147f240399581e46645dc8e6aae7290b`
+- Run URL：https://github.com/sdssdfegg/JY-Canvas/actions/runs/48072359303
+
+该构建包含已编译的 native credential allowlist 与此前已通过 Windows Runner 编译的独立验签器版本。后续仅文档/报告及 README 的对齐修订，不改变该构建中的程序源代码。
