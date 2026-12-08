@@ -155,11 +155,12 @@ int main(int argc,char**argv) {
         const BYTE* cd=assertion->pbClientDataJSON?assertion->pbClientDataJSON:reinterpret_cast<const BYTE*>(authJson.data());
         size_t cdn=assertion->pbClientDataJSON?assertion->cbClientDataJSON:authJson.size();
         Write(out/"assertion-clientData.json",cd,cdn);
-        WriteText(out/"expected-rp-id.txt",rp);
-        WriteText(out/"expected-origin.txt",origin);
-        WriteText(out/"expected-challenge.txt",B64Url(authChallenge));
+        WriteText(out/"requested-rp-id.txt",rp);
+        WriteText(out/"requested-origin.txt",origin);
+        WriteText(out/"challenge-for-operator.txt",B64Url(authChallenge));
         WebAuthNFreeAssertion(assertion); assertion=nullptr;
         std::cout<<"Assertion API: SUCCESS. Public assertion data exported.\n";
+        std::cout<<"Challenge (copy exactly for independent verifier): "<<B64Url(authChallenge)<<"\n";
         std::cout<<"Evidence directory: "<<std::filesystem::absolute(out).string()<<"\n";
         std::cout<<"NEXT: run w0_verify.exe <evidence-directory> on this folder.\n";
         std::cout<<"No private key is exported. This program does not read Credential Manager or browser data.\n";
