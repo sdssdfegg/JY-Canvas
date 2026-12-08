@@ -1,0 +1,60 @@
+name: dual-pool-w0-windows-build
+
+on:
+  push:
+    branches:
+      - spike/dual-pool-b1-w0-webauthn-poc
+    paths:
+      - "experiments/dual-pool-w0-webauthn/**"
+      - ".github/workflows/dual-pool-w0-windows-build.yml"
+  pull_request:
+    paths:
+      - "experiments/dual-pool-w0-webauthn/**"
+      - ".github/workflows/dual-pool-w0-windows-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure native probe
+        run: cmake -S experiments/dual-pool-w0-webauthn -B build/w0-native -A x64
+
+      - name: Build native probe
+        run: cmake --build build/w0-native --config Release --parallel
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build independent verifier
+        run: dotnet publish experiments/dual-pool-w0-webauthn/verify/w0_verify.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o build/w0-verifier
+
+      - name: Native API smoke test (no Hello interaction)
+        run: build/w0-native/Release/w0_native_probe.exe --info
+
+      - name: Assemble artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/w0-artifact | Out-Null
+          Copy-Item build/w0-native/Release/w0_native_probe.exe build/w0-artifact/
+          Copy-Item build/w0-verifier/* build/w0-artifact/ -Recurse
+          Copy-Item experiments/dual-pool-w0-webauthn/README.md build/w0-artifact/README.txt
+
+      - name: Upload Windows test tools
+        uses: actions/upload-artifact@v4
+        with:
+          name: dual-pool-w0-windows-tools
+          path: build/w0-artifact/
+          if-no-files-found: error
+          retention-days: 30
+
+# W0 harness revision: rebuild the current isolated probe and verifier sources.

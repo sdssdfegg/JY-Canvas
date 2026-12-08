@@ -320,3 +320,108 @@ UV=1 表示用户验证已发生，不等同于“使用了生物识别”。若
 - 未伪造 Windows 真机结果、截图、API 返回或验签结果。
 
 **最终状态：PARTIAL / BLOCKED。** 本报告是云端静态核查交付，不是完成的 Windows Hello WebAuthn PoC。等待负责人独立审核；在补齐真实 Windows 11 证据并另行审核前，停止推进后续阶段。
+
+
+---
+
+## 15. LOCAL-HARNESS 交付补充（2026-12-08）
+
+本节更新本报告首次静态核查之后的实际交付状态。前文第 0 节“本分支只交付本报告”的描述属于首次提交时状态，现由本补充节覆盖。
+
+### 15.1 独立工具与文件
+
+- `experiments/dual-pool-w0-webauthn/native_probe.cpp`：C++ / Win32 WebAuthn 原生探测程序。查询 Windows 版本、Build、架构和 WebAuthn API 版本；以 PLATFORM + UV REQUIRED 请求注册及 assertion；输出公开 attestation / assertion 数据；失败时返回非零并记录 HRESULT / WebAuthN 错误名。
+- `experiments/dual-pool-w0-webauthn/verify/Program.cs`：独立 .NET 验签程序。解析注册 attestation 中的公开 COSE EC2 P-256 key，独立检查 assertion 的 type、challenge、Origin、RP ID hash、UP/UV flags、credential ID 和 ES256 signature。
+- `experiments/dual-pool-w0-webauthn/CMakeLists.txt`、`verify/w0_verify.csproj`：独立构建配置。
+- `.github/workflows/dual-pool-w0-windows-build.yml`：Windows Server 2022 Runner 构建工作流。
+- `docs/dual-pool/w0-poc/DUAL-POOL-B1-W0-LOCAL-HARNESS-GUIDE.md`：负责人 Windows 11 真机运行指南。
+
+### 15.2 Windows Runner 构建证据
+
+- Workflow Run：48071022960
+- Job：147493575795
+- Runner：Windows Server 2022，OS build 10.0.20348
+- Runner 原生探测输出：Windows 10.0 build 20348；架构代码 9（AMD64）；WebAuthn API version 2
+- Windows SDK：10.0.26100.0
+- MSVC：19.44.35230.0
+- CMake configure：SUCCESS
+- C++ native probe build：SUCCESS
+- .NET 8 independent verifier publish：SUCCESS
+- Native API `--info` smoke test：SUCCESS（非交互，仅查询 runner OS / API 版本）
+- Artifact assembly：SUCCESS
+- Artifact upload：SUCCESS
+- Artifact：`dual-pool-w0-windows-tools`
+- Artifact ID：16171183300
+- Artifact SHA-256：`417bca309016fafebbb70331040e692f8ff0ff6adc4aee9094223e4ca2464cc0`
+- Artifact retention until：2027-01-07
+
+下载入口：https://github.com/sdssdfegg/JY-Canvas/actions/runs/48071022960
+
+### 15.3 已知构建修正记录
+
+首轮 Windows Runner 编译发现 `WEBAUTHN_CLIENT_DATA` 没有 `dwHashAlgId` 字段。依据 Windows SDK 头文件，正确字段为 `pwszHashAlgId`。修正后第二轮 Windows Runner 的 native build、独立 verifier publish、API smoke test 和 artifact upload 全部成功。首轮失败日志没有被隐藏或改写。
+
+### 15.4 当前仍未验证
+
+Windows Runner 的 `--info` 只证明构建产物可在 Runner 上启动并调用 API 版本查询接口，不是 Windows Hello 用户交互测试。
+
+以下仍须由负责人在真实 Windows 11 设备执行：
+- Hello PIN / 指纹 / 人脸及 UV REQUIRED。
+- PLATFORM 认证器实际行为。
+- 真实 assertion 的 UP/UV flags 与独立验签。
+- 七项负向篡改测试。
+- localhost / 127.0.0.1 / 动态端口 / Host-RP mismatch / forged Origin 实验。
+- 用户取消、Hello 不可用、验证失败。
+- TPM 和设备环境记录。
+
+当前 W0 仍为 **PARTIAL / BLOCKED FOR FINAL VERIFICATION**，不得进入 W1。
+
+
+## 16. Git 边界纠正记录
+
+执行过程中曾有一次 GitHub 文件更新请求遗漏目标分支参数，导致一个临时 `native_probe.cpp` 提交短暂出现在 `main`。发现后立即删除该文件，并通过带 expected-head 校验的 ref 回退，将 `main` 恢复到本任务指定基线 `70d4bf2e9f4eb0db6236a19396ca05a402fda2d5`。
+
+最终复核结果：`main` 与该基线完全 identical（ahead 0 / behind 0），正式工作仅保留在本 PoC 分支。该过程属于一次已纠正的操作边界偏差，必须如实记录；不能描述为执行期间 main 从未发生过短暂 ref 变化。
+
+
+### 15.5 最终工具包构建（包含修订后的负向测试与指南）
+
+为确保最终工具包包含修订后的真实 clientData 篡改测试和修正后的 PowerShell 指南，已再次在 Windows Runner 构建：
+
+- Workflow Run：48071741600
+- Job：147496084069
+- Head SHA：`023406953d03ad74d0e30a651d73420b23b32504`
+- Runner 原生探测：Windows 10.0 build 20348；架构代码 9（AMD64）；WebAuthn API version 2
+- C++ native probe build：SUCCESS
+- .NET independent verifier publish：SUCCESS
+- native `--info` smoke test：SUCCESS
+- Artifact assembly / upload：SUCCESS
+- Artifact ID：16173865475
+- Artifact：`dual-pool-w0-windows-tools`
+- SHA-256：`210f635cfcc63f8d7ffd4974ef5c1a4c2a970201e9447a8f0c412a1d38c9d524`
+- Run URL：https://github.com/sdssdfegg/JY-Canvas/actions/runs/48071741600
+- Artifact 保留至：2027-01-07
+
+独立验签器的 challenge / Origin 负向测试现为实际修改签名覆盖的 clientDataJSON 字节后再验证，不再仅通过修改 verifier 的期望值模拟篡改。RP ID 负向测试通过改变 verifier 的独立预期 RP ID 检查 rpIdHash 不匹配。
+
+注意：上述 Windows Runner 测试仍未触发 Hello 用户交互。真实 credential、assertion、UP/UV、签名和 RP/Origin 矩阵仍须在负责人 Windows 11 设备完成。
+
+
+### 15.6 最终原生程序凭据绑定修订
+
+原生程序现在从 `WEBAUTHN_CREDENTIAL_ATTESTATION.pbCredentialId` 取得本轮刚注册的 credential ID，并通过 `WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS.CredentialList` 将 GetAssertion 限定到该 credential。这样可避免同一 RP ID 下存在旧测试 credential 时误选其他凭据。该 ID 也作为 `registeredCredentialId.bin` 导出；独立验证器仍从 attestation object 自行解析注册 credential ID，并将 assertion 返回 ID 与之比较。
+
+此修订已由 Windows Runner 编译成功：
+
+- Workflow Run：48072359303
+- Job：147498264648
+- Head SHA：`6b7463cc21da0fe433a6d818217ca2595e4bbd55`
+- C++ native probe build：SUCCESS
+- .NET verifier publish：SUCCESS
+- native `--info` smoke：SUCCESS
+- Artifact：`dual-pool-w0-windows-tools`
+- Artifact ID：16172976425
+- SHA-256：`184506743aab3e6a4731760bae3e9e34147f240399581e46645dc8e6aae7290b`
+- Run URL：https://github.com/sdssdfegg/JY-Canvas/actions/runs/48072359303
+
+该构建包含已编译的 native credential allowlist 与此前已通过 Windows Runner 编译的独立验签器版本。后续仅文档/报告及 README 的对齐修订，不改变该构建中的程序源代码。
