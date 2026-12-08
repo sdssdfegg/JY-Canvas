@@ -9,7 +9,7 @@
 2. 在 PR 页面进入 **Checks**，找到 `dual-pool-w0-windows-build`。
 3. 打开最新成功的 Windows Runner 执行记录。
 4. 在页面底部 **Artifacts** 下载 `dual-pool-w0-windows-tools`。
-5. 解压到一个独立目录，例如 `C:\\JY-W0-Test\\`。
+5. 解压到一个独立目录，例如 `C:\JY-W0-Test\`。
 
 如果没有 Artifacts、构建失败或 workflow 仍在运行，不要使用旧版本或自行拼凑文件；把失败页面/日志交回负责人。
 
@@ -27,8 +27,8 @@
 打开普通 PowerShell，进入解压目录：
 
 ```powershell
-cd C:\\JY-W0-Test
-.\\w0_native_probe.exe --info
+cd C:\JY-W0-Test
+.\w0_native_probe.exe --info
 ```
 
 该命令只输出 Windows 版本、Build、系统架构和 WebAuthn API 版本，不会弹出 Hello UI。
@@ -36,8 +36,8 @@ cd C:\\JY-W0-Test
 保存终端记录：
 
 ```powershell
-Start-Transcript -Path .\\w0-run-transcript.txt
-.\\w0_native_probe.exe --info
+Start-Transcript -Path .\w0-run-transcript.txt
+.\w0_native_probe.exe --info
 Stop-Transcript
 ```
 
@@ -48,7 +48,7 @@ Stop-Transcript
 首次基准测试使用独立测试 RP ID `localhost`：
 
 ```powershell
-.\\w0_native_probe.exe --rp localhost --origin http://localhost --out evidence\\localhost
+.\w0_native_probe.exe --rp localhost --origin http://localhost --out evidence\localhost
 ```
 
 操作步骤：
@@ -59,12 +59,12 @@ Stop-Transcript
 4. 再次按系统界面完成用户验证。
 5. 用户取消任何一个系统对话框，或 API 返回失败，均视为该轮失败；工具不会降级到跨平台认证器。
 6. 控制台输出 Assertion challenge。请完整复制该字符串。
-7. 工具会把公开测试数据写入 `evidence\\localhost`。
+7. 工具会把公开测试数据写入 `evidence\localhost`。
 
 运行独立验签器（将下方占位符替换为刚才控制台打印的 challenge）：
 
 ```powershell
-.\\w0_verify.exe evidence\\localhost <CHALLENGE_FROM_CONSOLE> http://localhost localhost
+.\w0_verify.exe evidence\localhost PASTE_CHALLENGE_FROM_CONSOLE http://localhost localhost
 ```
 
 预期：
@@ -98,8 +98,8 @@ Stop-Transcript
 ### 6.1 同一 localhost，不同端口
 
 ```powershell
-.\\w0_native_probe.exe --rp localhost --origin http://localhost:43121 --out evidence\\port43121
-.\\w0_native_probe.exe --rp localhost --origin http://localhost:43122 --out evidence\\port43122
+.\w0_native_probe.exe --rp localhost --origin http://localhost:43121 --out evidence\port43121
+.\w0_native_probe.exe --rp localhost --origin http://localhost:43122 --out evidence\port43122
 ```
 
 每轮独立验签时，使用控制台对应 challenge，并将期望 Origin 分别传入 `http://localhost:43121`、`http://localhost:43122`，RP ID 传入 `localhost`。
@@ -109,8 +109,8 @@ Stop-Transcript
 ### 6.2 localhost 与 127.0.0.1
 
 ```powershell
-.\\w0_native_probe.exe --rp localhost --origin http://127.0.0.1 --out evidence\\ip-origin
-.\\w0_native_probe.exe --rp 127.0.0.1 --origin http://127.0.0.1 --out evidence\\ip-rp
+.\w0_native_probe.exe --rp localhost --origin http://127.0.0.1 --out evidence\ip-origin
+.\w0_native_probe.exe --rp 127.0.0.1 --origin http://127.0.0.1 --out evidence\ip-rp
 ```
 
 记录每轮 MakeCredential / GetAssertion 的 HRESULT、是否出现 Hello UI、是否返回 assertion。不要把标准浏览器的 localhost 特例直接写成 Win32 native API 结果。
@@ -118,7 +118,7 @@ Stop-Transcript
 ### 6.3 Host / RP ID 不匹配
 
 ```powershell
-.\\w0_native_probe.exe --rp localhost --origin http://127.0.0.1 --out evidence\\host-rp-mismatch
+.\w0_native_probe.exe --rp localhost --origin http://127.0.0.1 --out evidence\host-rp-mismatch
 ```
 
 独立验签时，按服务端预期 Origin 传入固定的 `http://localhost`，RP ID 传入 `localhost`。如果 API 返回的签名 clientData Origin 是 `http://127.0.0.1`，验证器应拒绝 Origin 不匹配。
@@ -126,7 +126,7 @@ Stop-Transcript
 ### 6.4 伪造 Origin
 
 ```powershell
-.\\w0_native_probe.exe --rp localhost --origin https://example.invalid --out evidence\\forged-origin
+.\w0_native_probe.exe --rp localhost --origin https://example.invalid --out evidence\forged-origin
 ```
 
 即使 API 接受并产生 assertion，也必须用服务端预期的 `http://localhost` 运行验证器，而不是使用 `https://example.invalid`。预期独立验证失败。该 case 用来观察：原生调用者能否让认证器签署调用者自行提供的 Origin 声明。
@@ -152,8 +152,8 @@ Stop-Transcript
 每轮使用不同输出目录。建议在 PowerShell 中记录：
 
 ```powershell
-Start-Transcript -Path .\\run-localhost-transcript.txt
-.\\w0_native_probe.exe --rp localhost --origin http://localhost --out evidence\\localhost
+Start-Transcript -Path .\run-localhost-transcript.txt
+.\w0_native_probe.exe --rp localhost --origin http://localhost --out evidence\localhost
 Stop-Transcript
 ```
 
