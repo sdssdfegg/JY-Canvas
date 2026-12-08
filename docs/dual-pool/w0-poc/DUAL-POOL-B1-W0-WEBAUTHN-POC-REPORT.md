@@ -320,3 +320,57 @@ UV=1 表示用户验证已发生，不等同于“使用了生物识别”。若
 - 未伪造 Windows 真机结果、截图、API 返回或验签结果。
 
 **最终状态：PARTIAL / BLOCKED。** 本报告是云端静态核查交付，不是完成的 Windows Hello WebAuthn PoC。等待负责人独立审核；在补齐真实 Windows 11 证据并另行审核前，停止推进后续阶段。
+
+
+---
+
+## 15. LOCAL-HARNESS 交付补充（2026-12-08）
+
+本节更新本报告首次静态核查之后的实际交付状态。前文第 0 节“本分支只交付本报告”的描述属于首次提交时状态，现由本补充节覆盖。
+
+### 15.1 独立工具与文件
+
+- `experiments/dual-pool-w0-webauthn/native_probe.cpp`：C++ / Win32 WebAuthn 原生探测程序。查询 Windows 版本、Build、架构和 WebAuthn API 版本；以 PLATFORM + UV REQUIRED 请求注册及 assertion；输出公开 attestation / assertion 数据；失败时返回非零并记录 HRESULT / WebAuthN 错误名。
+- `experiments/dual-pool-w0-webauthn/verify/Program.cs`：独立 .NET 验签程序。解析注册 attestation 中的公开 COSE EC2 P-256 key，独立检查 assertion 的 type、challenge、Origin、RP ID hash、UP/UV flags、credential ID 和 ES256 signature。
+- `experiments/dual-pool-w0-webauthn/CMakeLists.txt`、`verify/w0_verify.csproj`：独立构建配置。
+- `.github/workflows/dual-pool-w0-windows-build.yml`：Windows Server 2022 Runner 构建工作流。
+- `docs/dual-pool/w0-poc/DUAL-POOL-B1-W0-LOCAL-HARNESS-GUIDE.md`：负责人 Windows 11 真机运行指南。
+
+### 15.2 Windows Runner 构建证据
+
+- Workflow Run：48071022960
+- Job：147493575795
+- Runner：Windows Server 2022，OS build 10.0.20348
+- Windows SDK：10.0.26100.0
+- MSVC：19.44.35230.0
+- CMake configure：SUCCESS
+- C++ native probe build：SUCCESS
+- .NET 8 independent verifier publish：SUCCESS
+- Native API `--info` smoke test：SUCCESS（非交互，仅查询 runner OS / API 版本）
+- Artifact assembly：SUCCESS
+- Artifact upload：SUCCESS
+- Artifact：`dual-pool-w0-windows-tools`
+- Artifact ID：16171183300
+- Artifact SHA-256：`417bca309016fafebbb70331040e692f8ff0ff6adc4aee9094223e4ca2464cc0`
+- Artifact retention until：2027-01-07
+
+下载入口：https://github.com/sdssdfegg/JY-Canvas/actions/runs/48071022960
+
+### 15.3 已知构建修正记录
+
+首轮 Windows Runner 编译发现 `WEBAUTHN_CLIENT_DATA` 没有 `dwHashAlgId` 字段。依据 Windows SDK 头文件，正确字段为 `pwszHashAlgId`。修正后第二轮 Windows Runner 的 native build、独立 verifier publish、API smoke test 和 artifact upload 全部成功。首轮失败日志没有被隐藏或改写。
+
+### 15.4 当前仍未验证
+
+Windows Runner 的 `--info` 只证明构建产物可在 Runner 上启动并调用 API 版本查询接口，不是 Windows Hello 用户交互测试。
+
+以下仍须由负责人在真实 Windows 11 设备执行：
+- Hello PIN / 指纹 / 人脸及 UV REQUIRED。
+- PLATFORM 认证器实际行为。
+- 真实 assertion 的 UP/UV flags 与独立验签。
+- 七项负向篡改测试。
+- localhost / 127.0.0.1 / 动态端口 / Host-RP mismatch / forged Origin 实验。
+- 用户取消、Hello 不可用、验证失败。
+- TPM 和设备环境记录。
+
+当前 W0 仍为 **PARTIAL / BLOCKED FOR FINAL VERIFICATION**，不得进入 W1。
